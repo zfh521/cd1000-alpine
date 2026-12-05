@@ -32,8 +32,43 @@ else
     HOSTCFLAGS="${HOSTCFLAGS:--Wno-error}" \
         ./make.sh "CROSS_COMPILE=$CROSS_COMPILE" rk3528
 
-    LOADER="$(ls -1 rk3528_loader_*.bin 2>/dev/null | head -n 1 || true)"
-    [ -n "$LOADER" ] || die "make.sh did not produce rk3528_loader_*.bin (see KNOWN-ISSUES.md #2)"
+    # make.sh names the merged DDR+SPL loader after the rkbin blob referenced
+    # by RKBOOT/RK3528MINIALL.ini, so the spelling CHANGES with the rkbin
+    # snapshot (and with which pack path the .config selects):
+    #   rk3528_loader_v1.13.107.bin       older rkbin  (pack_loader_image)
+    #   rk3528_spl_loader_v1.11.106.bin   pinned CI    (pack_spl_loader_image)
+    # Both are the MiniLoaderAll.bin that rkImageMaker consumes as argv[1].
+    # Never hardcode one spelling. Ignore the derived idblock.img / download /
+    # usbplug blobs that make.sh may leave next to it.
+    LOADER=""
+    for pat in "rk3528_spl_loader_*.bin" "rk3528_loader_*.bin" \
+               "*_loader_*.bin" "*loader*.bin" "MiniLoaderAll.bin"; do
+        # $pat is intentionally unquoted so the glob expands here.
+        # shellcheck disable=SC2086
+        for f in $pat; do
+            [ -f "$f" ] || continue
+            case "$f" in *download*|*usbplug*) continue ;; esac
+            LOADER="$f"
+            break 2
+        done
+    done
+    # Fallback: pack_spl_loader_image() builds DEF_PATH inside the rkbin tree
+    # and mv's it back into the u-boot root. On some rkbin snapshots that mv
+    # leaves the blob behind under rkbin, so search both trees. -quit avoids
+    # a SIGPIPE under `set -o pipefail`; never accept download/usbplug blobs.
+    if [ -z "$LOADER" ]; then
+        LOADER="$(find "$UB" "$SRC_DIR/rkbin" -maxdepth 3 -type f \
+                    -name '*loader*.bin' \
+                    ! -name '*download*' ! -name '*usbplug*' \
+                    -print -quit 2>/dev/null || true)"
+    fi
+    if [ -z "$LOADER" ]; then
+        printf 'candidate .bin files under %s and %s:\n' "$UB" "$SRC_DIR/rkbin" >&2
+        find "$UB" "$SRC_DIR/rkbin" -maxdepth 2 -type f -name '*.bin' \
+            -print 2>/dev/null >&2 || true
+        die "make.sh did not produce a *loader*.bin (see KNOWN-ISSUES.md #2)"
+    fi
+    log "loader: $LOADER"
     [ -f "$UB/uboot.img" ] || die "make.sh did not produce uboot.img (see KNOWN-ISSUES.md #2)"
     cp "$LOADER" "$OUT_DIR/MiniLoaderAll.bin"
     cp "$UB/uboot.img" "$OUT_DIR/uboot.img"

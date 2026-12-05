@@ -36,6 +36,17 @@ KCFLAGS=-Wno-error HOSTCFLAGS=-Wno-error \
 
 `CROSS_COMPILE=` 作为**参数**（不是环境变量）传入，令 `make.sh` 设置 `ARG_COMPILE=y`，跳过它对 `../prebuilts` 私有工具链的查找。`prepare()` 只要求同级 `../rkbin`，与 `00-sources.sh` 的布局一致。
 
+**loader 文件名不固定（第 3 次 CI 失败，2026-12-05 修正）**：`make.sh` 的 `pack_loader_image()` / `pack_spl_loader_image()` 都先 `rm -f *loader*.bin *download*.bin *idblock*.img`，再把 `RKBOOT/RK3528MINIALL.ini` 里 `^PATH` 指向的 rkbin blob `mv ./`。**名字由 rkbin 快照决定**，实测两种：
+
+| 环境 | rkbin | 产物 |
+|---|---|---|
+| 远端工作机（较老） | 本地镜像 | `rk3528_loader_v1.13.107.bin`（547264 B，即打包用的 `MiniLoaderAll.bin`） |
+| GitHub Actions | 固定 commit `74213af1` | `rk3528_spl_loader_v1.11.106.bin`（SPL 合并路径，boot_merger 同时产 `idblock.img`） |
+
+两者都是 `rkImageMaker -RK3528` 第一个参数所需的 DDR+SPL loader。`20-uboot.sh` 现在按优先级通配 `rk3528_spl_loader_*.bin` → `rk3528_loader_*.bin` → `*_loader_*.bin` → `*loader*.bin` → `MiniLoaderAll.bin`，排除 `download`/`usbplug`，并在 rkbin 树做兜底；找不到时打印候选 `.bin` 便于诊断。**切勿再硬编码单一名字**。
+
+⚠️ **DDR blob 版本差异（刷机验证时注意）**：CI 固定 commit `74213af1` 的 rkbin 产出 `v1.11.106`，而远端工作机上已实测可启动的双系统固件用的是 `v1.13.107`。DDR 初始化/训练参数不同，**CI 产出的 loader 尚未在真机上验证能否启动**。若刷机后无法起来，优先对比这一项：可把 `sources/manifest.env` 的 `RKBIN_COMMIT` 换成与远端一致的快照，或用 `USE_PREBUILT_UBOOT=1` 指向已验证的 blob。
+
 ## 3. rkbin 固定 commit 的可达性
 
 远端 rkbin 来自 `gitproxy.zfh521.work` 镜像（commit `74213af1…`）。公开 `github.com/rockchip-linux/rkbin` 通常同 commit；若不可达，`00-sources.sh` 会退回默认分支并打印告警。介意可复现性时，请把 `sources/manifest.env` 里的 `RKBIN_COMMIT` 改成公开仓库实际存在的 commit。
@@ -58,13 +69,15 @@ KCFLAGS=-Wno-error HOSTCFLAGS=-Wno-error \
   - 根因：`set -u` 下同一条 `local` 语句的所有 `$var` 在赋值前展开，`local repo="$1" commit="$2" name="$3" dest="$SRC_DIR/$name"` 引用了尚未赋值的 `name`。`copy_one()` 第 33 行同病。
   - 处理：拆成两条 `local`；新增 `scripts/selfcheck.sh`（`bash -n` + 静态检查该反模式），workflow 增加 `Preflight` 步骤在重编译前拦截这类错误。
   - 顺带修复下一个必然失败点：`20-uboot.sh` 裸 `make` 改为厂商 `make.sh`（见第 2 节）。
-- **改动后尚未重跑 CI**，下一次 push 才能确认全流程。
+- 第 3 次运行：`U-Boot 编译成功`（`Platform RK3528 is build OK`、`uboot.img (FIT...) is ready`、`rk3528_spl_loader_v1.11.106.bin ... is ready`，GCC 13 也通过），但 `20-uboot.sh` 报 `make.sh did not produce rk3528_loader_*.bin`。
+  - 根因：脚本硬编码 `rk3528_loader_*.bin`；CI 固定 commit 的 rkbin 走 SPL 打包路径，产物叫 `rk3528_spl_loader_v1.11.106.bin`（见第 2 节）。
+  - 处理：改为按优先级通配匹配 + rkbin 树兜底 + 失败时打印候选 `.bin`；已用假文件名在 bash 下验证 CI / 老 / 共存 / 诱饵四种场景。**改动后待第 4 次运行确认**。
 
 **未验证**
 
 - GitHub Actions 全流程（需重跑确认）。
 - `afptool` / `rkImageMaker` 在干净 runner 上的端到端打包：按用户要求**不做本地验证**，封包由用户在刷机前执行（命令见 `out/PACK.md`）。
-- U-Boot 2017.09 在 Ubuntu 24.04 / GCC 13 下的编译（见第 2 节）。
+- ~~U-Boot 2017.09 在 Ubuntu 24.04 / GCC 13 下的编译~~ → **第 3 次运行已证实通过**（厂商 `make.sh` + `KCFLAGS/HOSTCFLAGS=-Wno-error` 生效）。
 - 温复位加固后的 OTG 软重启压测（见第 1 节）。
 
 重跑后请以 Artifact 是否产出为准；若失败，优先看 `Toolchain sanity` 输出与第 2 节（U-Boot 工具链）。
