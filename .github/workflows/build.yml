@@ -1,0 +1,80 @@
+name: Build CD1000 standalone Alpine image
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      rootfs_size:
+        description: 'rootfs partition size (mke2fs syntax, e.g. 1536M or 3G)'
+        required: false
+        default: '1536M'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      ROOTFS_SIZE: ${{ inputs.rootfs_size || '1536M' }}
+      GIT_SHA: ${{ github.sha }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            gcc-aarch64-linux-gnu \
+            device-tree-compiler u-boot-tools \
+            e2fsprogs gptfdisk rsync patch cpio gzip zstd tar \
+            git make bc bison flex libssl-dev libelf-dev libncurses-dev \
+            python3 openssl curl qemu-user-static ca-certificates
+
+      - name: Enable arm64 emulation (for Alpine rootfs/initramfs)
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+
+      - name: Toolchain sanity
+        run: |
+          aarch64-linux-gnu-gcc --version | head -1
+          dtc --version
+          mke2fs -V 2>&1 | head -1
+          sgdisk --version
+          docker version --format '{{.Server.Version}}'
+
+      - name: Build
+        run: ./scripts/build.sh --ci
+
+      - name: Compress sparse images
+        run: |
+          cd out
+          tar --sparse -I 'zstd -T0 -10' -cf cd1000-alpine.tar.zst \
+            ./*.img Image initramfs rk3528-cd1000-linux.dtb \
+            MiniLoaderAll.bin uboot.img SHA256SUMS flash.txt kernel-release.txt
+          ls -lh cd1000-alpine.tar.zst
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cd1000-alpine-${{ github.sha }}
+          path: |
+            out/cd1000-alpine.tar.zst
+            out/SHA256SUMS
+            out/flash.txt
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Summary
+        run: |
+          echo "### Build output" >> "$GITHUB_STEP_SUMMARY"
+          cat out/SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          cat out/flash.txt >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"

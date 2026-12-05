@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * CD1000 (RK3528, 2GB LP4X) -- Alpine/Linux boot device tree.
+ *
+ * Derived from rk3528-evb3-lp4x-v10.dtsi (no android dtsi) with the
+ * board-specific tweaks validated against the stock Android DTB:
+ *  - uart0 (ttyS0) as the kernel console
+ *  - DW watchdog enabled (hardware reset when userspace stalls)
+ *  - ramoops placed above the kernel image so panic dumps survive
+ *  - work LED on gpio3_17 (gpio113), active high, always on
+ *  - USB OTG 5V regulator dropped: the board wires gpio4_17 (gpio145)
+ *    to the Bluetooth reset line instead (Android uses BT,reset_gpio)
+ *  - bootargs come from extlinux
+ */
+
+/dts-v1/;
+
+#include "rk3528-evb3-lp4x-v10.dtsi"
+
+/ {
+	model = "CD1000 RK3528 LP4X";
+	compatible = "rockchip,rk3528-cd1000", "rockchip,rk3528-evb3-lp4x-v10", "rockchip,rk3528";
+
+	chosen {
+		bootargs = "console=ttyS0,1500000 console=tty0 earlycon=uart8250,mmio32,0xff9f0000 root=/dev/mmcblk0p2 rw rootwait rootfstype=ext4 init=/sbin/init drm_kms_helper.fbdev_emulation=1 firmware_class.path=/lib/firmware loglevel=7 panic=10";
+	};
+
+	reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		drm_logo: drm-logo@0 {
+			compatible = "rockchip,drm-logo";
+			reg = <0x0 0x0 0x0 0x0>;
+		};
+
+		drm_cubic_lut: drm-cubic-lut@0 {
+			compatible = "rockchip,drm-cubic-lut";
+			reg = <0x0 0x0 0x0 0x0>;
+		};
+
+		ramoops: ramoops@7f000000 {
+			compatible = "ramoops";
+			reg = <0x0 0x7f000000 0x0 0xe0000>;
+			boot-log-size = <0x8000>;
+			boot-log-count = <0x1>;
+			console-size = <0x80000>;
+			pmsg-size = <0x30000>;
+			ftrace-size = <0x00000>;
+			record-size = <0x14000>;
+		};
+	};
+
+	/*
+	 * Work LED: gpio3_17 (gpio113) = RK_PC1, active high (verified on hardware:
+	 * value 1 = lit, value 0 = dark). Android drives it from a private
+	 * "vanzeak,gpio" driver; a fixed always-on regulator is enough here.
+	 */
+	work_led_reg: work-led-regulator {
+		compatible = "regulator-fixed";
+		gpio = <&gpio3 RK_PC1 GPIO_ACTIVE_HIGH>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&work_led_pin>;
+		regulator-name = "work_led";
+		enable-active-high;
+		regulator-always-on;
+		regulator-boot-on;
+	};
+};
+
+&pinctrl {
+	work-leds {
+		work_led_pin: work-led {
+			rockchip,pins = <3 RK_PC1 RK_FUNC_GPIO &pcfg_output_high>;
+		};
+	};
+};
+
+/*
+ * The generic rk3528 dtsi leaves display-subsystem without a "route"
+ * node. dw-hdmi's get_force_logo_property() looks it up unconditionally
+ * and fails the whole HDMI bind with -ENODEV if missing, so add it here
+ * (same contents as rk3528-linux.dtsi, minus the fiq/conhost bits).
+ */
+&display_subsystem {
+	memory-region = <&drm_logo>, <&drm_cubic_lut>;
+	memory-region-names = "drm-logo", "drm-cubic-lut";
+
+	route {
+		route_hdmi: route-hdmi {
+			status = "okay";
+			logo,uboot = "logo.bmp";
+			logo,kernel = "logo_kernel.bmp";
+			logo,mode = "center";
+			charge_logo,mode = "center";
+			connect = <&vp0_out_hdmi>;
+		};
+
+		route_tve: route-tve {
+			status = "okay";
+			logo,uboot = "logo.bmp";
+			logo,kernel = "logo_kernel.bmp";
+			logo,mode = "center";
+			charge_logo,mode = "center";
+			connect = <&vp1_out_tve>;
+		};
+	};
+};
+
+&uart0 {
+	status = "okay";
+};
+
+&wdt {
+	status = "okay";
+};
+
+/* Not present on this board; its default pinctrl also claims gpio4_0. */
+&spdif_8ch {
+	status = "disabled";
+};
+
+/*
+ * The EVB reference design puts vcc5v0_otg on gpio4_17 (gpio145), but on
+ * CD1000 that pin is the Bluetooth reset line (Android DTB:
+ * BT,reset_gpio = <&gpio4 17 GPIO_ACTIVE_HIGH>). Keep the regulator off
+ * so it does not hold BT in reset.
+ */
+&vcc5v0_otg {
+	status = "disabled";
+};
+
+
+/*
+ * The otg-port references vcc5v0_otg as its vbus-supply, but that
+ * regulator is disabled (its GPIO, gpio4_17, is the Bluetooth reset
+ * line on this board). A DT reference to a disabled/unregistered
+ * regulator makes devm_regulator_get_optional() return -EPROBE_DEFER
+ * forever, which defers the whole usb2phy probe and in turn dwc3/
+ * ehci/ohci. Drop the reference so the optional vbus lookup returns
+ * NULL and the phy probes normally.
+ *
+ * Warm reset (soft reboot) leaves the OTG port GRF/session state from
+ * the previous kernel run and used to wedge the next kernel inside the
+ * usb2phy probe path. That is now fixed at the driver level
+ * (phy-rockchip-inno-usb2.c dumps and wipes the OTG detection residue
+ * at otg_port_init entry), so the OTG port is re-enabled.
+ */
+&u2phy_otg {
+	/delete-property/ vbus-supply;
+};

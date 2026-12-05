@@ -1,0 +1,16 @@
+alpine-baselayout
+alpine-keys
+alpine-release
+apk-tools
+busybox
+busybox-static
+e2fsprogs
+gptfdisk
+ifupdown-ng
+iw
+kmod
+musl-utils
+openrc
+openssh
+wireless-tools
+wpa_supplicant

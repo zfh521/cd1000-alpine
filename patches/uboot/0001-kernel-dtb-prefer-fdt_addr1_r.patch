@@ -1,0 +1,21 @@
+diff --git a/arch/arm/mach-rockchip/kernel_dtb.c b/arch/arm/mach-rockchip/kernel_dtb.c
+index 45ff2f93541..dbbf180adf2 100644
+--- a/arch/arm/mach-rockchip/kernel_dtb.c
++++ b/arch/arm/mach-rockchip/kernel_dtb.c
+@@ -319,10 +319,13 @@ int init_kernel_dtb(void)
+ 	printf("DM: v%d\n", IS_ENABLED(CONFIG_USING_KERNEL_DTB_V2) ? 2 : 1);
+ 
+ 	/*
+-	 * If memory size <= 128MB, we firstly try to get "fdt_addr1_r".
++	 * Prefer "fdt_addr1_r" whenever set. On boards where the distro
++	 * boot flow (sysboot/extlinux) loads its own FDT to "fdt_addr_r",
++	 * sharing the address makes the later FDT load overwrite the
++	 * kernel-DTB control blob and trip the sysmem FDT_DTBO overflow
++	 * check. Redirect the control blob via "fdt_addr1_r" instead.
+ 	 */
+-	if (gd->ram_size <= SZ_128M)
+-		fdt_addr = env_get_ulong("fdt_addr1_r", 16, 0);
++	fdt_addr = env_get_ulong("fdt_addr1_r", 16, 0);
+ 
+ 	if (!fdt_addr)
+ 		fdt_addr = env_get_ulong("fdt_addr_r", 16, 0);

@@ -1,0 +1,20 @@
+FIRMWARE_VER: 1.0
+MACHINE_MODEL: RK3528
+MACHINE_ID: 007
+MANUFACTURER: RK3528
+MAGIC: 0x5041524B
+ATAG: 0x00200800
+MACHINE: 3528
+CHECK_MASK: 0x80
+PWR_HLD: 0,0,A,0,1
+TYPE: GPT
+CMDLINE: mtdparts=rk29xxnand:0x00002000@0x00004000(uboot),0x00080000@0x00008000(boot),0x00600000@0x00088000(rootfs)
+uuid:rootfs=af01642c-9b84-11e8-9b2a-234eb5e198a1
+
+# 注意：本文件仅作为「Rockchip update.img 打包」时的参考，与 GPT 整盘镜像
+# 的布局一一对应：
+#   uboot   LBA 0x4000  (16384)  4M    = uboot.img
+#   boot    LBA 0x8000  (32768)  256M  = boot.img
+#   rootfs  LBA 0x88000 (557056) 3G    = rootfs.img
+# CI 默认 rootfs 为 1536M；若用本文件打包，请把 ROOTFS_SIZE 设为 3G 或
+# 把这里的 rootfs 扇区数改成 0x00300000，两者必须一致。

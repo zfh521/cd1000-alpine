@@ -1,0 +1,17 @@
+# Build outputs — never commit generated images or linked source trees.
+out/
+src/
+
+# Generated artefacts
+*.img
+*.img.zst
+*.raw
+*.tar.zst
+*.cpio
+*.log
+__pycache__/
+.DS_Store
+
+# Closed-source blobs are opt-in (see prebuilt/README.md)
+prebuilt/*.bin
+prebuilt/*.img

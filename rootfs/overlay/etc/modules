@@ -1,0 +1,6 @@
+# Modules loaded at boot (one per line).
+# aic8800_* are the vendor WiFi drivers from the Android BSP; they are not
+# part of the 6.12.69 upstream module tree, so leave them commented out
+# unless you supply them separately in /lib/modules/<kver>/.
+# aic8800_bsp
+# aic8800_fdrv

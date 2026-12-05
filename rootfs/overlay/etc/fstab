@@ -1,0 +1,3 @@
+# CD1000 standalone Alpine: root is mounted by initramfs (switch_root),
+# so nothing needs to be mounted here. There is no separate /data partition.
+tmpfs   /tmp    tmpfs   defaults,nosuid,nodev,mode=1777  0 0

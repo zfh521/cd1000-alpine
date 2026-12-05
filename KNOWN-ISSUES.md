@@ -1,0 +1,60 @@
+# 已知问题与待验证项
+
+## 1. 温复位（软重启）OTG 挂死 —— 补丁已加固，但需在 CI 产物上复验
+
+历史时间线：
+
+- v7：通过 DTS 禁用 `u2phy_otg` 绕过，OTG 口不可用。
+- v8：驱动级修复（OTG 检测状态擦除）+ 13 处诊断打印，插着 OTG 设备软重启 **3/3 通过**。
+- v9：按要求移除全部诊断打印后，用户反馈软重启又出现：
+  ```
+  [   11.931904] inno-hdmi-phy ffe00000.hdmiphy: phy had been powered up
+  [   11.933837] rockchip-usb2phy ffdf0000.usb2-phy: error -ENXIO: IRQ index 0 not found
+  ```
+  其中 `ENXIO: IRQ index 0 not found` 是**设备级** `platform_get_irq()` 的良性噪音（端口级 IRQ 由子节点提供），正常启动也会打印；`inno-hdmi-phy ... powered up` 同样是正常信息。若启动能继续到 login，则这两行无害；若停滞在 11.9s 附近，则是温复位竞态复现。
+
+判断：v8 带打印通过、v9 去掉打印复现，指向**时序竞态**——打印带来的毫秒级延迟无意中让 GRF 状态稳定下来。因此本仓库的 `patches/kernel/0002-usb2phy-clear-otg-residue.patch` 在擦除逻辑后**显式**加了：
+
+- `regmap_read()` 回读冲刷 posted GRF 写；
+- `usleep_range(1000, 2000)` 在请求 level-triggered bvalid IRQ 前留出稳定窗口。
+
+这不再是「靠日志刷屏碰运气」，但**尚未在新固件上做温复位压测**，需要刷 CI 产物后按原场景（插 OTG 设备软重启 ×3）复验。
+
+## 2. U-Boot vendor 2017.09 与现代交叉编译器
+
+远端构建用的是 Rockchip 私有 `prebuilts/gcc/linux-x86/aarch64/gcc-arm-10.3-2021.07`。GitHub runner 用系统 `gcc-aarch64-linux-gnu`（Ubuntu 24.04 为 GCC 13）。`patches/uboot/0003-relax-gcc-werror.patch` 已放开两条在 GCC 10+ 上会触发 `-Werror` 的警告；若 runner 上出现新的编译警告，请：
+
+- 在 `scripts/20-uboot.sh` 的 `make` 上加 `KCFLAGS="-Wno-error"`，或
+- 提供 `TOOLCHAIN_URL`（Arm GNU 10.3 交叉工具链 tarball）并让 `20-uboot.sh` 使用 `CROSS_COMPILE` 覆盖，或
+- 设置 `USE_PREBUILT_UBOOT=1` 并把已验证的两个文件放进 `prebuilt/`（见该目录 README）。
+
+U-Boot 的 loader/trust 打包依赖 vendor Makefile 自动调用 `../rkbin/tools/boot_merger` 与 `loaderimage`；`00-sources.sh` 会把 rkbin 放在与 u-boot 同级目录，与之匹配。
+
+## 3. rkbin 固定 commit 的可达性
+
+远端 rkbin 来自 `gitproxy.zfh521.work` 镜像（commit `74213af1…`）。公开 `github.com/rockchip-linux/rkbin` 通常同 commit；若不可达，`00-sources.sh` 会退回默认分支并打印告警。介意可复现性时，请把 `sources/manifest.env` 里的 `RKBIN_COMMIT` 改成公开仓库实际存在的 commit。
+
+## 4. 验证状态（2026-12-05）
+
+**已验证**
+
+- 5 个补丁对 pristine HEAD `git apply --check` 全部通过；再用构建脚本实际使用的 `patch -p1 --dry-run --forward` 复验，5/5 通过。
+- 全部 10 个 shell 脚本 `bash -n` 通过；`.github/workflows/build.yml` YAML 解析通过。
+- GPT 布局扇区算术静态验证通过：loader@64、uboot@16384、p1@32768 互不重叠，p2 末尾落在磁盘范围内。
+- 内核 Image/dtb/modules、Alpine rootfs + `mke2fs -d`、initramfs cpio 与远端已跑通的流程一致。
+
+**未验证 / 需首次 CI 运行确认**
+
+- **GitHub Actions 全流程未实跑**（本会话没有 GitHub runner）。
+- **`sgdisk` 组装命令未在真实 sgdisk 上执行**：远端主机与两个本地 docker 镜像都没有 sgdisk；workflow 会安装 `gptfdisk`，且 `Toolchain sanity` 步骤会打印 `sgdisk --version`。语法为标准用法，布局算术已核对。
+- U-Boot 2017.09 在 Ubuntu 24.04 / GCC 13 下的编译（见第 2 节）。
+- 温复位加固后的 OTG 软重启压测（见第 1 节）。
+
+首次 push 后请以 Artifact 是否产出为准；若失败，优先看 `Toolchain sanity` 输出与第 2 节（U-Boot 工具链）。
+
+## 5. 其他
+
+- HDMI 控制台：内核 fbcon 正常，登录终端靠 `rootfs/overlay/etc/inittab` 的 `tty1::respawn:/sbin/getty 38400 tty1`（`console=tty0` 在 bootargs 中）。
+- root 分区设备号：extlinux 写 `root=/dev/mmcblk0p2`，但设备实际可能枚举为 `mmcblk2`；`initramfs/init` 会自动探测 `mmcblk0/1/2` 的 p2，不依赖固定编号。
+- `rootfs/overlay/etc/fstab` 不再挂载独立 `/data` 分区（单系统无此分区）。
+- `aic8800_*`（WiFi）模块在 6.12.69 模块树中可能不存在，`/etc/modules` 里保留为注释，避免启动报错。

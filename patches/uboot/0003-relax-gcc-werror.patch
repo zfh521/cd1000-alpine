@@ -1,0 +1,13 @@
+diff --git a/Makefile b/Makefile
+index 2e0fd9b9ada..7a6ba2bf217 100644
+--- a/Makefile
++++ b/Makefile
+@@ -368,6 +368,8 @@ KBUILD_CFLAGS   := -Wall -Wstrict-prototypes \
+ 		   -Wno-format-security \
+ 		   -fno-builtin -ffreestanding
+ KBUILD_CFLAGS	+= -fshort-wchar -Werror
++KBUILD_CFLAGS   += -Wno-switch-unreachable
++KBUILD_CFLAGS   += -Wno-maybe-uninitialized
+ KBUILD_AFLAGS   := -D__ASSEMBLY__
+ 
+ # Read UBOOTRELEASE from include/config/uboot.release (if it exists)

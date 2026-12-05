@@ -1,0 +1,42 @@
+#!/bin/busybox sh
+# CD1000 standalone Alpine initramfs /init
+# Mounts the single rootfs partition and switch_root into Alpine.
+BB=/bin/busybox
+
+$BB mount -t proc proc /proc
+$BB mount -t sysfs sysfs /sys
+$BB mount -t devtmpfs devtmpfs /dev 2>/dev/null
+$BB mkdir -p /root
+
+# Prefer the root= device from the kernel cmdline (extlinux.conf).
+ROOT_DEV=""
+for x in $($BB cat /proc/cmdline); do
+	case "$x" in
+		root=*) ROOT_DEV="${x#root=}" ;;
+	esac
+done
+
+try_mount() {
+	[ -b "$1" ] || return 1
+	$BB mount -t ext4 -o rw,noatime "$1" /root 2>/dev/null
+}
+
+if [ -n "$ROOT_DEV" ] && [ "$ROOT_DEV" != "/dev/root" ]; then
+	if try_mount "$ROOT_DEV"; then
+		exec $BB switch_root /root /sbin/init
+	fi
+fi
+
+# The eMMC may enumerate as mmcblk0 or mmcblk2 across kernels/bootloaders.
+# Probe the single-system partition (p2) on any of them.
+for d in /dev/mmcblk0p2 /dev/mmcblk1p2 /dev/mmcblk2p2 \
+         /dev/mmcblk0p1 /dev/mmcblk1p1 /dev/mmcblk2p1; do
+	if try_mount "$d"; then
+		exec $BB switch_root /root /sbin/init
+	fi
+done
+
+echo "ALPINE ROOT MOUNT FAILED (root=$ROOT_DEV)"
+echo "available block devices:"
+$BB ls /dev/mmcblk* 2>/dev/null
+exec $BB sh

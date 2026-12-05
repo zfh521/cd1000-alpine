@@ -1,0 +1,40 @@
+diff --git a/drivers/phy/rockchip/phy-rockchip-inno-usb2.c b/drivers/phy/rockchip/phy-rockchip-inno-usb2.c
+--- a/drivers/phy/rockchip/phy-rockchip-inno-usb2.c
++++ b/drivers/phy/rockchip/phy-rockchip-inno-usb2.c
+@@ -2284,6 +2284,36 @@
+ 
+ 	rport->port_id = USB2PHY_PORT_OTG;
+ 	rport->port_cfg = &rphy->phy_cfg->port_cfgs[USB2PHY_PORT_OTG];
++
++	/*
++	 * Warm reset (soft reboot) can leave the OTG port detection state
++	 * latched in the USB GRF from the previous kernel run and wedge the
++	 * next kernel in this probe path. Disable the detection sources and
++	 * clear any latched status so this boot always starts clean, as if
++	 * power-cycled.
++	 */
++	{
++		unsigned int residue;
++
++		property_enable(base, &rport->port_cfg->bvalid_det_en, false);
++		property_enable(base, &rport->port_cfg->idfall_det_en, false);
++		property_enable(base, &rport->port_cfg->idrise_det_en, false);
++		property_enable(base, &rport->port_cfg->ls_det_en, false);
++		property_enable(base, &rport->port_cfg->bvalid_det_clr, true);
++		property_enable(base, &rport->port_cfg->idfall_det_clr, true);
++		property_enable(base, &rport->port_cfg->idrise_det_clr, true);
++		property_enable(base, &rport->port_cfg->ls_det_clr, true);
++
++		/*
++		 * GRF writes are posted. Flush them and let the PHY settle
++		 * before the level-triggered bvalid IRQ is requested: an IRQ
++		 * firing while the port is still uninitialised is what wedges
++		 * the probe after a warm reset. Do this explicitly rather than
++		 * relying on the incidental delay of diagnostic log prints.
++		 */
++		regmap_read(base, rport->port_cfg->bvalid_det_st.offset, &residue);
++		usleep_range(1000, 2000);
++	}
+ 	rport->state = OTG_STATE_UNDEFINED;
+ 	rport->vbus_attached = false;
+ 	rport->vbus_enabled = false;
