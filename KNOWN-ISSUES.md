@@ -34,23 +34,30 @@ U-Boot 的 loader/trust 打包依赖 vendor Makefile 自动调用 `../rkbin/tool
 
 远端 rkbin 来自 `gitproxy.zfh521.work` 镜像（commit `74213af1…`）。公开 `github.com/rockchip-linux/rkbin` 通常同 commit；若不可达，`00-sources.sh` 会退回默认分支并打印告警。介意可复现性时，请把 `sources/manifest.env` 里的 `RKBIN_COMMIT` 改成公开仓库实际存在的 commit。
 
-## 4. 验证状态（2026-12-05）
+## 4. 验证状态（2026-12-05，第二次修订）
 
 **已验证**
 
 - 5 个补丁对 pristine HEAD `git apply --check` 全部通过；再用构建脚本实际使用的 `patch -p1 --dry-run --forward` 复验，5/5 通过。
-- 全部 10 个 shell 脚本 `bash -n` 通过；`.github/workflows/build.yml` YAML 解析通过。
-- GPT 布局扇区算术静态验证通过：loader@64、uboot@16384、p1@32768 互不重叠，p2 末尾落在磁盘范围内。
+- 全部 shell 脚本 `bash -n`、`mkgpt.py` 语法、`.github/workflows/build.yml` YAML 解析通过。
+- GPT 布局扇区算术静态验证通过（可选离线路径）：loader@64、uboot@16384、p1@32768 互不重叠，p2 末尾落在磁盘范围内。
+- `tools/` 两个二进制经 `file`/`ldd` 确认为 x86-64 **静态链接**、无动态库依赖；SHA256 与远端构建机原件一致。
 - 内核 Image/dtb/modules、Alpine rootfs + `mke2fs -d`、initramfs cpio 与远端已跑通的流程一致。
 
-**未验证 / 需首次 CI 运行确认**
+**CI 首次运行（失败 → 已修复，待重跑）**
 
-- **GitHub Actions 全流程未实跑**（本会话没有 GitHub runner）。
-- **`sgdisk` 组装命令未在真实 sgdisk 上执行**：远端主机与两个本地 docker 镜像都没有 sgdisk；workflow 会安装 `gptfdisk`，且 `Toolchain sanity` 步骤会打印 `sgdisk --version`。语法为标准用法，布局算术已核对。
+- 报错：`E: Unable to locate package gptfdisk`（ubuntu-24.04 runner 的 apt 源没有该包），发生在 `Install build dependencies` 步骤。
+- 处理：按用户决定改为「**CI 只产分包 + package-file，封包留到刷机前本地做**」。因此不再需要 GPT 组装 → apt 列表删除 `gptfdisk`；`Toolchain sanity` 不再检查 sgdisk；新增 `60-package.sh` 作为默认最后一步；`50-assemble.sh` / `mkgpt.py` 降级为可选离线脚本（且 mkgpt.py 已改为纯 Python 标准库生成 GPT，不再依赖 sgdisk）。
+- **改动后尚未重跑 CI**，下一次 push 才能确认全流程。
+
+**未验证**
+
+- GitHub Actions 全流程（需重跑确认）。
+- `afptool` / `rkImageMaker` 在干净 runner 上的端到端打包：按用户要求**不做本地验证**，封包由用户在刷机前执行（命令见 `out/PACK.md`）。
 - U-Boot 2017.09 在 Ubuntu 24.04 / GCC 13 下的编译（见第 2 节）。
 - 温复位加固后的 OTG 软重启压测（见第 1 节）。
 
-首次 push 后请以 Artifact 是否产出为准；若失败，优先看 `Toolchain sanity` 输出与第 2 节（U-Boot 工具链）。
+重跑后请以 Artifact 是否产出为准；若失败，优先看 `Toolchain sanity` 输出与第 2 节（U-Boot 工具链）。
 
 ## 5. 其他
 
@@ -58,3 +65,9 @@ U-Boot 的 loader/trust 打包依赖 vendor Makefile 自动调用 `../rkbin/tool
 - root 分区设备号：extlinux 写 `root=/dev/mmcblk0p2`，但设备实际可能枚举为 `mmcblk2`；`initramfs/init` 会自动探测 `mmcblk0/1/2` 的 p2，不依赖固定编号。
 - `rootfs/overlay/etc/fstab` 不再挂载独立 `/data` 分区（单系统无此分区）。
 - `aic8800_*`（WiFi）模块在 6.12.69 模块树中可能不存在，`/etc/modules` 里保留为注释，避免启动报错。
+
+## 6. tools/ 私有二进制与分发授权
+
+`tools/afptool`、`tools/rkImageMaker` 来自 Rockchip SocToolKit v2.54，是 x86-64 静态链接的私有二进制（各约 1.9 MB），与双系统固件 `build_firmware.sh` 使用的原件一致。**CI 不调用它们**，只供本地封包。
+
+若本仓库计划公开到 GitHub，请先确认这两个工具的分发授权；否则把 `tools/afptool`、`tools/rkImageMaker` 加入 `.gitignore` 并在本地单独保存（封包命令不变，`out/PACK.md` 里的 `../../tools/` 路径改成你的实际路径即可）。

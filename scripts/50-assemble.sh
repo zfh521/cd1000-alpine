@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
-# Assemble the final GPT whole-disk image. No Rockchip proprietary packer is
-# needed: sgdisk + dd reproduce the Rockchip boot layout exactly.
+# OPTIONAL / OFFLINE ONLY — not part of the default CI pipeline.
+# Assemble a GPT whole-disk image for `rkdeveloptool wl 0` / raw dd flashing.
+# scripts/mkgpt.py writes a standard GPT with the Python stdlib, then dd drops
+# each blob at its Rockchip LBA. No sgdisk/gptfdisk dependency.
+# The normal deliverable is out/package/ (sub-images + package-file).
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 load_manifest
-for t in sgdisk dd truncate sha256sum awk; do need "$t"; done
+for t in python3 dd truncate sha256sum; do need "$t"; done
 
 LOADER_START=64        # Rockchip BootROM: idbloader at LBA 64
 UBOOT_START=16384      # 0x4000, U-Boot proper
@@ -18,15 +21,15 @@ ROOT_BYTES="$(to_bytes "$ROOTFS_SIZE")"
 DISK_BYTES=$(( BOOT_BYTES + ROOT_BYTES + 64 * 1024 * 1024 ))
 
 log "creating GPT disk image ($DISK, $(( DISK_BYTES / 1024 / 1024 )) MiB)"
+# Rebuild from a zeroed (sparse) file so repeated builds are deterministic.
+truncate -s 0 "$DISK"
 truncate -s "$DISK_BYTES" "$DISK"
-sgdisk -Z "$DISK" >/dev/null
-sgdisk -a 1 \
-    -n "1:${BOOT_START}:+${BOOT_SIZE}" -t 1:8300 -c 1:boot \
-    -n "2:0:+${ROOTFS_SIZE}"            -t 2:8300 -c 2:rootfs \
-    "$DISK" >/dev/null
 
-P1_START="$(sgdisk -i 1 "$DISK" | awk '/First sector/ {gsub(/,/, "", $3); print $3}')"
-P2_START="$(sgdisk -i 2 "$DISK" | awk '/First sector/ {gsub(/,/, "", $3); print $3}')"
+GPT_LAYOUT="$OUT_DIR/gpt-layout.env"
+python3 "$ROOT/scripts/mkgpt.py" write "$DISK" "$BOOT_BYTES" "$ROOT_BYTES" \
+    "$BOOT_START" > "$GPT_LAYOUT"
+# shellcheck disable=SC1091
+source "$GPT_LAYOUT"
 [ -n "$P1_START" ] && [ -n "$P2_START" ] || die "failed to read partition offsets"
 
 dd if="$OUT_DIR/MiniLoaderAll.bin" of="$DISK" bs=512 seek="$LOADER_START" conv=notrunc status=none
@@ -34,9 +37,13 @@ dd if="$OUT_DIR/uboot.img"         of="$DISK" bs=512 seek="$UBOOT_START"   conv=
 dd if="$OUT_DIR/boot.img"          of="$DISK" bs=512 seek="$P1_START"      conv=notrunc status=none
 dd if="$OUT_DIR/rootfs.img"        of="$DISK" bs=512 seek="$P2_START"      conv=notrunc status=none
 
+# Re-read the tables after all the writes: catches a wrong offset or a blob
+# that accidentally overwrote the GPT metadata.
+python3 "$ROOT/scripts/mkgpt.py" verify "$DISK" >/dev/null
+
 log "checksums + flash notes"
 ( cd "$OUT_DIR" && sha256sum ./*.img Image initramfs rk3528-cd1000-linux.dtb \
-    MiniLoaderAll.bin uboot.img > SHA256SUMS )
+    MiniLoaderAll.bin uboot.img > SHA256SUMS-gpt )
 {
     printf '# CD1000 standalone Alpine — %s\n' "$BUILD_ID"
     printf '# boot  p1 @ LBA %s (%s),  rootfs p2 @ LBA %s (%s)\n' \
@@ -49,7 +56,7 @@ log "checksums + flash notes"
     printf '#\n'
     printf '# or raw write:  sudo dd if=%s of=/dev/sdX bs=4M status=progress conv=fsync\n' \
            "$(basename "$DISK")"
-} > "$OUT_DIR/flash.txt"
+} > "$OUT_DIR/flash-gpt.txt"
 
 printf 'disk image: %s\n' "$DISK"
-cat "$OUT_DIR/SHA256SUMS"
+cat "$OUT_DIR/SHA256SUMS-gpt"

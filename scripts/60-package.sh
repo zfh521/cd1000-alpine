@@ -1,0 +1,131 @@
+#!/usr/bin/env bash
+# Collect the flashable *sub-images* and a matching package-file.
+#
+# This is the final CI step. It deliberately does NOT run afptool/rkImageMaker:
+# the final update.img is packed by the user right before flashing, using the
+# binaries in tools/. See out/PACK.md (generated below) for the exact commands.
+set -euo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+load_manifest
+for t in python3 sha256sum cp; do need "$t"; done
+
+BUILD_ID="${GIT_SHA:-$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo local)}"
+PKG="$OUT_DIR/package"
+IMG="$PKG/Image"
+mkdir -p "$IMG"
+
+BOOT_BYTES="$(to_bytes "$BOOT_SIZE")"
+ROOT_BYTES="$(to_bytes "$ROOTFS_SIZE")"
+ROOT_START=$(( 32768 + BOOT_BYTES / 512 ))
+
+log "collecting sub-images into $PKG"
+for f in MiniLoaderAll.bin uboot.img boot.img rootfs.img; do
+    [ -f "$OUT_DIR/$f" ] || die "missing build output: $OUT_DIR/$f"
+    cp "$OUT_DIR/$f" "$IMG/$f"
+done
+
+log "generating parameter.txt (mtdparts matches $BOOT_SIZE + $ROOTFS_SIZE)"
+python3 - "$IMG/parameter.txt" "$BOOT_BYTES" "$ROOT_BYTES" <<'PY'
+import sys
+
+path, boot, root = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+SECTOR = 512
+UBOOT_START, UBOOT_SECTORS = 0x4000, 0x2000      # 4 MiB @ LBA 16384
+BOOT_START = 0x8000                               # LBA 32768
+boot_sectors = boot // SECTOR
+root_start = BOOT_START + boot_sectors
+root_sectors = root // SECTOR
+mtdparts = (
+    "0x%08x@0x%08x(uboot),"
+    "0x%08x@0x%08x(boot),"
+    "0x%08x@0x%08x(rootfs)"
+) % (UBOOT_SECTORS, UBOOT_START,
+     boot_sectors, BOOT_START,
+     root_sectors, root_start)
+
+text = """FIRMWARE_VER: 1.0
+MACHINE_MODEL: RK3528
+MACHINE_ID: 007
+MANUFACTURER: RK3528
+MAGIC: 0x5041524B
+ATAG: 0x00200800
+MACHINE: 3528
+CHECK_MASK: 0x80
+PWR_HLD: 0,0,A,0,1
+TYPE: GPT
+CMDLINE: mtdparts=rk29xxnand:%s
+uuid:rootfs=af01642c-9b84-11e8-9b2a-234eb5e198a1
+""" % mtdparts
+
+with open(path, "w") as f:
+    f.write(text)
+print("  " + mtdparts)
+PY
+
+log "writing package-file"
+{
+    printf 'package-file\tpackage-file\n'
+    printf 'bootloader\tImage/MiniLoaderAll.bin\n'
+    printf 'parameter\tImage/parameter.txt\n'
+    printf 'uboot\t\tImage/uboot.img\n'
+    printf 'boot\t\tImage/boot.img\n'
+    printf 'rootfs\t\tImage/rootfs.img\n'
+} > "$PKG/package-file"
+
+log "writing packing / flashing notes"
+cat > "$OUT_DIR/PACK.md" <<EOF
+# CD1000 standalone Alpine — $BUILD_ID
+
+CI delivers **sub-images only**. Pack the final update.img locally before flashing.
+
+## 1. Pack (from the repository root)
+
+\`\`\`bash
+cd out/package
+../../tools/afptool -pack ./ update.raw.img
+../../tools/rkImageMaker -RK3528 Image/MiniLoaderAll.bin \\
+    update.raw.img update.img -os_type:androidos
+\`\`\`
+
+\`tools/\` contains two static x86-64 binaries (no shared-library
+dependencies), so this works on any x86-64 Linux host.
+
+## 2. Flash
+
+\`\`\`bash
+upgrade_tool UF out/package/update.img     # device must be in maskrom
+\`\`\`
+
+## Layout (generated, do not edit by hand)
+
+| item | LBA | size |
+|---|---|---|
+| uboot | 0x4000 (16384) | 4M |
+| boot (p1) | 0x8000 (32768) | $BOOT_SIZE |
+| rootfs (p2) | $ROOT_START | $ROOTFS_SIZE |
+
+\`Image/parameter.txt\` was generated from the same BOOT_SIZE/ROOTFS_SIZE as
+the images, so the mtdparts sizes always match.
+EOF
+
+cat > "$OUT_DIR/flash.txt" <<EOF
+# CD1000 standalone Alpine — $BUILD_ID
+# CI output: out/package/ (sub-images + package-file), NOT a flashable image.
+#
+# Pack first (see PACK.md), then:
+#   upgrade_tool UF out/package/update.img
+#
+# Optional GPT whole-disk image (offline, not produced by CI):
+#   INCLUDE_GPT=1 ./scripts/build.sh --ci
+#   ./scripts/50-assemble.sh
+EOF
+
+log "checksums"
+( cd "$OUT_DIR" && sha256sum \
+    package/package-file package/Image/* \
+    Image initramfs rk3528-cd1000-linux.dtb kernel-release.txt \
+    MiniLoaderAll.bin uboot.img boot.img rootfs.img \
+    > SHA256SUMS )
+
+printf 'package dir: %s\n' "$PKG"
+cat "$OUT_DIR/SHA256SUMS"

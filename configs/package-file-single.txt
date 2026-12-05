@@ -1,12 +1,18 @@
-# 仅当使用 Rockchip SocToolKit (afptool + rkImageMaker) 生成 update.img 时参考。
-# 把下列文件按名字放进同一个 Image/ 目录，再执行：
-#   afptool -pack ./ Image/update.img
-#   rkImageMaker -RK3528 Image/MiniLoaderAll.bin Image/update.img update.img -os_type:androidos
-# 注意 rootfs 分区大小必须与构建时的 ROOTFS_SIZE 一致。
-# CI 主路径不依赖此文件（用 GPT 整盘镜像）。
+# Rockchip afptool 的 package-file 模板（单系统 Alpine）。
+#
+# 实际产物：scripts/60-package.sh 会在 out/package/ 下生成同名文件，并把
+# 下面列出的 Image/* 分包一并放好。CI 不调用 afptool，只交付分包。
+#
+# 封包前在 out/package/ 目录执行：
+#   ../../tools/afptool -pack ./ update.raw.img
+#   ../../tools/rkImageMaker -RK3528 Image/MiniLoaderAll.bin \
+#       update.raw.img update.img -os_type:androidos
+#
+# 注意：本文件带注释，仅供阅读；afptool 请使用 out/package/package-file
+# （60-package.sh 生成，纯 name<TAB>path 格式，无注释行）。
 package-file	package-file
 bootloader	Image/MiniLoaderAll.bin
-parameter	Image/parameter-single.txt
+parameter	Image/parameter.txt
 uboot		Image/uboot.img
 boot		Image/boot.img
 rootfs		Image/rootfs.img

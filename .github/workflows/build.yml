@@ -32,7 +32,7 @@ jobs:
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             gcc-aarch64-linux-gnu \
             device-tree-compiler u-boot-tools \
-            e2fsprogs gptfdisk rsync patch cpio gzip zstd tar \
+            e2fsprogs rsync patch cpio gzip zstd tar \
             git make bc bison flex libssl-dev libelf-dev libncurses-dev \
             python3 openssl curl qemu-user-static ca-certificates
 
@@ -46,18 +46,21 @@ jobs:
           aarch64-linux-gnu-gcc --version | head -1
           dtc --version
           mke2fs -V 2>&1 | head -1
-          sgdisk --version
+          python3 --version
+          test -x tools/afptool && test -x tools/rkImageMaker && \
+            echo 'packer binaries present (local packing only)'
           docker version --format '{{.Server.Version}}'
 
       - name: Build
         run: ./scripts/build.sh --ci
 
-      - name: Compress sparse images
+      - name: Compress sub-images
         run: |
           cd out
           tar --sparse -I 'zstd -T0 -10' -cf cd1000-alpine.tar.zst \
-            ./*.img Image initramfs rk3528-cd1000-linux.dtb \
-            MiniLoaderAll.bin uboot.img SHA256SUMS flash.txt kernel-release.txt
+            package PACK.md flash.txt SHA256SUMS \
+            Image initramfs rk3528-cd1000-linux.dtb kernel-release.txt \
+            MiniLoaderAll.bin uboot.img
           ls -lh cd1000-alpine.tar.zst
 
       - name: Upload artifact
@@ -67,7 +70,10 @@ jobs:
           path: |
             out/cd1000-alpine.tar.zst
             out/SHA256SUMS
+            out/PACK.md
             out/flash.txt
+            out/package/package-file
+            out/package/Image/parameter.txt
           if-no-files-found: error
           retention-days: 30
 
