@@ -51,6 +51,9 @@ jobs:
             echo 'packer binaries present (local packing only)'
           docker version --format '{{.Server.Version}}'
 
+      - name: Preflight (shell syntax + nounset traps)
+        run: ./scripts/selfcheck.sh
+
       - name: Build
         run: ./scripts/build.sh --ci
 

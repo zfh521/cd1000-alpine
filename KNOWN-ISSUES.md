@@ -22,13 +22,19 @@
 
 ## 2. U-Boot vendor 2017.09 与现代交叉编译器
 
-远端构建用的是 Rockchip 私有 `prebuilts/gcc/linux-x86/aarch64/gcc-arm-10.3-2021.07`。GitHub runner 用系统 `gcc-aarch64-linux-gnu`（Ubuntu 24.04 为 GCC 13）。`patches/uboot/0003-relax-gcc-werror.patch` 已放开两条在 GCC 10+ 上会触发 `-Werror` 的警告；若 runner 上出现新的编译警告，请：
+远端构建用的是 Rockchip 私有 `prebuilts/gcc/linux-x86/aarch64/gcc-arm-10.3-2021.07`。GitHub runner 用系统 `gcc-aarch64-linux-gnu`（Ubuntu 24.04 为 GCC 13）。`patches/uboot/0003-relax-gcc-werror.patch` 已放开两条在 GCC 10+ 上会触发 `-Werror` 的警告，`20-uboot.sh` 另行传入 `KCFLAGS=-Wno-error` / `HOSTCFLAGS=-Wno-error`。若 runner 上仍出现新的编译告警，请：
 
-- 在 `scripts/20-uboot.sh` 的 `make` 上加 `KCFLAGS="-Wno-error"`，或
 - 提供 `TOOLCHAIN_URL`（Arm GNU 10.3 交叉工具链 tarball）并让 `20-uboot.sh` 使用 `CROSS_COMPILE` 覆盖，或
-- 设置 `USE_PREBUILT_UBOOT=1` 并把已验证的两个文件放进 `prebuilt/`（见该目录 README）。
+- 设置 `USE_PREBUILT_UBOOT=1` 并把**用本仓库补丁编译出来的**两个文件放进 `prebuilt/`（见该目录 README）。注意：不能直接复用远端双系统固件里的 `uboot.img`，它没有本仓库的单系统 sysboot bootenv 补丁。
 
-U-Boot 的 loader/trust 打包依赖 vendor Makefile 自动调用 `../rkbin/tools/boot_merger` 与 `loaderimage`；`00-sources.sh` 会把 rkbin 放在与 u-boot 同级目录，与之匹配。
+**重要（2026-12-05 修正）**：`20-uboot.sh` 最初用裸 `make rk3528_defconfig && make`，这在远端证据链下**必然失败**——`uboot.img`（FIT，含 uboot+trust）和 `rk3528_loader_v1.13.107.bin` 是厂商 `make.sh` 通过 `../rkbin/tools/{boot_merger,loaderimage,trust_merger}` 打包出来的，裸 `make` 只产 `u-boot.bin`。现在改为：
+
+```bash
+KCFLAGS=-Wno-error HOSTCFLAGS=-Wno-error \
+    ./make.sh "CROSS_COMPILE=aarch64-linux-gnu-" rk3528
+```
+
+`CROSS_COMPILE=` 作为**参数**（不是环境变量）传入，令 `make.sh` 设置 `ARG_COMPILE=y`，跳过它对 `../prebuilts` 私有工具链的查找。`prepare()` 只要求同级 `../rkbin`，与 `00-sources.sh` 的布局一致。
 
 ## 3. rkbin 固定 commit 的可达性
 
@@ -39,15 +45,19 @@ U-Boot 的 loader/trust 打包依赖 vendor Makefile 自动调用 `../rkbin/tool
 **已验证**
 
 - 5 个补丁对 pristine HEAD `git apply --check` 全部通过；再用构建脚本实际使用的 `patch -p1 --dry-run --forward` 复验，5/5 通过。
-- 全部 shell 脚本 `bash -n`、`mkgpt.py` 语法、`.github/workflows/build.yml` YAML 解析通过。
+- 全部 shell 脚本 `bash -n`、`mkgpt.py` 语法、`.github/workflows/build.yml` YAML 解析通过；`scripts/selfcheck.sh` 预检（含 nounset 反模式扫描）通过。
 - GPT 布局扇区算术静态验证通过（可选离线路径）：loader@64、uboot@16384、p1@32768 互不重叠，p2 末尾落在磁盘范围内。
 - `tools/` 两个二进制经 `file`/`ldd` 确认为 x86-64 **静态链接**、无动态库依赖；SHA256 与远端构建机原件一致。
 - 内核 Image/dtb/modules、Alpine rootfs + `mke2fs -d`、initramfs cpio 与远端已跑通的流程一致。
 
-**CI 首次运行（失败 → 已修复，待重跑）**
+**CI 运行记录**
 
-- 报错：`E: Unable to locate package gptfdisk`（ubuntu-24.04 runner 的 apt 源没有该包），发生在 `Install build dependencies` 步骤。
-- 处理：按用户决定改为「**CI 只产分包 + package-file，封包留到刷机前本地做**」。因此不再需要 GPT 组装 → apt 列表删除 `gptfdisk`；`Toolchain sanity` 不再检查 sgdisk；新增 `60-package.sh` 作为默认最后一步；`50-assemble.sh` / `mkgpt.py` 降级为可选离线脚本（且 mkgpt.py 已改为纯 Python 标准库生成 GPT，不再依赖 sgdisk）。
+- 第 1 次失败：`E: Unable to locate package gptfdisk`（ubuntu-24.04 runner 的 apt 源没有该包），发生在 `Install build dependencies`。
+  - 处理：按用户决定改为「**CI 只产分包 + package-file，封包留到刷机前本地做**」。不再需要 GPT 组装 → apt 列表删除 `gptfdisk`，`Toolchain sanity` 不再检查 sgdisk；新增 `60-package.sh` 作为默认最后一步；`50-assemble.sh` / `mkgpt.py` 降级为可选离线脚本（mkgpt.py 改为纯 Python 标准库生成 GPT）。
+- 第 2 次失败：`scripts/00-sources.sh: line 14: name: unbound variable`（`./scripts/build.sh --ci`）。
+  - 根因：`set -u` 下同一条 `local` 语句的所有 `$var` 在赋值前展开，`local repo="$1" commit="$2" name="$3" dest="$SRC_DIR/$name"` 引用了尚未赋值的 `name`。`copy_one()` 第 33 行同病。
+  - 处理：拆成两条 `local`；新增 `scripts/selfcheck.sh`（`bash -n` + 静态检查该反模式），workflow 增加 `Preflight` 步骤在重编译前拦截这类错误。
+  - 顺带修复下一个必然失败点：`20-uboot.sh` 裸 `make` 改为厂商 `make.sh`（见第 2 节）。
 - **改动后尚未重跑 CI**，下一次 push 才能确认全流程。
 
 **未验证**

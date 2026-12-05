@@ -37,6 +37,7 @@ initramfs/init              initramfs /init（从 cmdline 取 root= 并带 fallb
 boot/extlinux.conf          sysboot 配置
 rootfs/overlay/             叠加到 Alpine base 的配置（inittab/tty1/ttyS0/sshd/网络…）
 scripts/                    构建流水线（00→40 + 60，由 build.sh 编排）
+                            selfcheck.sh 是 CI 预检（bash -n + nounset 反模式）
 scripts/50-assemble.sh      可选：离线生成 GPT 整盘镜像（不在默认流水线）
 scripts/mkgpt.py            纯标准库 GPT 读写器（供 50-assemble.sh 用，零系统依赖）
 tools/                      afptool + rkImageMaker（x86-64 静态二进制，本地封包用）

@@ -10,8 +10,13 @@ MODE="${1:---ci}"
 load_manifest
 mkdir -p "$OUT_DIR" "$WORK_DIR" "$SRC_DIR"
 
+# NOTE: with `set -u`, every `$var` in a single `local` statement is expanded
+# BEFORE any of the assignments take effect. So a variable declared in the
+# same statement cannot be referenced there (it is still unbound). Always
+# split the declarations when one depends on another — see fetch_one/copy_one.
 fetch_one() {
-    local repo="$1" commit="$2" name="$3" dest="$SRC_DIR/$name"
+    local repo="$1" commit="$2" name="$3"
+    local dest="$SRC_DIR/$name"
     assert_in_work "$dest"
     if [ -d "$dest/.git" ]; then
         printf 'reuse   %s @ %s\n' "$name" "$(git -C "$dest" rev-parse --short HEAD)"
@@ -30,7 +35,8 @@ fetch_one() {
 }
 
 copy_one() {
-    local name="$1" src="$ROOT/src/$name" dest="$SRC_DIR/$name"
+    local name="$1"
+    local src="$ROOT/src/$name" dest="$SRC_DIR/$name"
     assert_in_work "$dest"
     [ -d "$src" ] || die "missing link: $src (run ./sources/link-sources.sh)"
     rm -rf "$dest"
