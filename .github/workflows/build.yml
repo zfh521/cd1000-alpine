@@ -1,15 +1,22 @@
 name: Build CD1000 standalone Alpine image
 
 on:
-  push:
-    branches: [main]
-    tags: ['v*']
   workflow_dispatch:
     inputs:
       rootfs_size:
         description: 'rootfs partition size (mke2fs syntax, e.g. 1536M or 3G)'
         required: false
         default: '1536M'
+      build_kernel:
+        description: 'Rebuild kernel (Image, DTB, modules). Uncheck to reuse cached artifacts.'
+        type: boolean
+        required: false
+        default: true
+      build_uboot:
+        description: 'Rebuild U-Boot (loader + uboot.img). Uncheck to reuse cached artifacts.'
+        type: boolean
+        required: false
+        default: true
 
 permissions:
   contents: read
@@ -20,11 +27,24 @@ jobs:
     timeout-minutes: 120
     env:
       ROOTFS_SIZE: ${{ inputs.rootfs_size || '1536M' }}
+      BUILD_KERNEL: ${{ inputs.build_kernel }}
+      BUILD_UBOOT: ${{ inputs.build_uboot }}
       GIT_SHA: ${{ github.sha }}
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      # hashFiles() must run AFTER checkout (job-level env is evaluated before
+      # the workspace exists). Cache keys bind to every input that affects each
+      # artifact; any change to these files forces a real rebuild.
+      - name: Compute cache-key fingerprints
+        run: |
+          UB="$(sha256sum sources/manifest.env configs/rk3528_defconfig scripts/20-uboot.sh patches/uboot/*.patch | sha256sum | cut -c1-16)"
+          KE="$(sha256sum sources/manifest.env board/rk3528-cd1000-linux.dts configs/kernel-6.12.69.config scripts/30-kernel.sh patches/kernel/*.patch | sha256sum | cut -c1-16)"
+          echo "UB_HASH=$UB" >> "$GITHUB_ENV"
+          echo "KE_HASH=$KE" >> "$GITHUB_ENV"
+          echo "UB_HASH=$UB  KE_HASH=$KE"
 
       - name: Install build dependencies
         run: |
@@ -54,8 +74,50 @@ jobs:
       - name: Preflight (shell syntax + nounset traps)
         run: ./scripts/selfcheck.sh
 
+      - name: Restore U-Boot artifacts from cache
+        if: ${{ !inputs.build_uboot }}
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            out/MiniLoaderAll.bin
+            out/uboot.img
+          key: cd1000-uboot-${{ env.UB_HASH }}-${{ github.run_id }}
+          restore-keys: cd1000-uboot-${{ env.UB_HASH }}-
+
+      - name: Restore kernel artifacts from cache
+        if: ${{ !inputs.build_kernel }}
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            out/Image
+            out/rk3528-cd1000-linux.dtb
+            out/kernel-release.txt
+            out/work/rootfs/lib/modules
+          key: cd1000-kernel-${{ env.KE_HASH }}-${{ github.run_id }}
+          restore-keys: cd1000-kernel-${{ env.KE_HASH }}-
+
       - name: Build
         run: ./scripts/build.sh --ci
+
+      - name: Cache U-Boot artifacts
+        if: ${{ inputs.build_uboot }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            out/MiniLoaderAll.bin
+            out/uboot.img
+          key: cd1000-uboot-${{ env.UB_HASH }}-${{ github.run_id }}
+
+      - name: Cache kernel artifacts
+        if: ${{ inputs.build_kernel }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            out/Image
+            out/rk3528-cd1000-linux.dtb
+            out/kernel-release.txt
+            out/work/rootfs/lib/modules
+          key: cd1000-kernel-${{ env.KE_HASH }}-${{ github.run_id }}
 
       - name: Compress sub-images
         run: |

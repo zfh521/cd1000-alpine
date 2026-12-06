@@ -72,11 +72,23 @@ CI 不产出 GPT 整盘镜像；`update.img` 由 `70-pack.sh` 在 runner 上直�
 
 ## GitHub Actions
 
-`push main` / `v*` tag / `workflow_dispatch` 触发。Ubuntu runner 上：
+**只支持手动触发**（`workflow_dispatch`，不再 push/tag 自动构建）。在 Actions 页点 “Run workflow”，可选参数：
+
+| 参数 | 默认 | 说明 |
+|---|---|---|
+| `build_kernel` | 勾选 | 取消勾选则复用缓存的 `Image` / DTB / `kernel-release.txt` / `lib/modules`，跳过内核编译 |
+| `build_uboot` | 勾选 | 取消勾选则复用缓存的 `MiniLoaderAll.bin` / `uboot.img`，跳过 U-Boot 编译 |
+| `rootfs_size` | `1536M` | rootfs 分区大小（mke2fs 语法） |
+
+- 缓存按“影响该产物的源码 hash”做 key（`actions/cache`）：`manifest.env`、对应补丁目录、板级 DTS/config、构建脚本任一变化都会使缓存失效并强制重编译；源码未变时可放心复用。
+- **首次使用缓存前，先跑一次两个都勾选的完整构建**填充 cache；之后改 rootfs/打包脚本时可只取消内核/U-Boot 勾选来加速。缓存 miss 时构建会明确报错，不会产出一个缺件的镜像。
+- 两个都取消勾选时，源码拉取和打补丁步骤也会跳过，只做 rootfs + 打包。
+
+Ubuntu runner 上：
 
 1. 安装交叉工具链、dtc、e2fsprogs、qemu-user-static、zstd 等（**不需要 `gptfdisk`**）；
 2. `docker/setup-qemu-action` 注册 arm64 binfmt；
-3. `./scripts/build.sh --ci` 完成源码拉取、打补丁、编译 U-Boot/内核/DTB/模块、构建 Alpine rootfs 与 initramfs、生成分区镜像；`60-package.sh` 收拢成 `out/package/` 分包 + `package-file` + 动态生成的 `parameter.txt`；
+3. `./scripts/build.sh --ci`：按勾选结果复用/编译 U-Boot 与内核，构建 Alpine rootfs（官方 minirootfs）与 initramfs、生成分区镜像；`60-package.sh` 收拢成 `out/package/` 分包 + `package-file` + 动态生成的 `parameter.txt`；
 4. `70-pack.sh` 调用 `tools/` 里的 `afptool` + `rkImageMaker` **直接封出 `out/update.img`**；
 5. 上传两个 Artifact：`cd1000-alpine-<sha>-update-img`（可刷 `update.img`，单独下载）和 `cd1000-alpine-<sha>`（稀疏分包压缩的 `cd1000-alpine.tar.zst` + 说明文件）。
 
