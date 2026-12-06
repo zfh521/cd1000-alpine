@@ -19,18 +19,30 @@ mkdir -p "$RF" "$IRD/bin" "$BOOT/extlinux" "$OUT_DIR"
 MINIROOTFS="alpine-minirootfs-${ALPINE_VERSION}-${ALPINE_ARCH}.tar.gz"
 MINIROOTFS_URL="https://dl-cdn.alpinelinux.org/alpine/v${ALPINE_BRANCH}/releases/${ALPINE_ARCH}/${MINIROOTFS}"
 # Alpine 3.24 does not publish a directory-level SHA256SUMS: each release file
-# has its own `<filename>.sha256` sibling ("<hex>  <filename>").
-SUMS_URL="${MINIROOTFS_URL}.sha256"
+# has its own `<filename>.sha256` sibling ("<hex>  <filename>"). We pin that
+# hash in sources/manifest.env so a transient 404 on the CDN's checksum file
+# cannot fail the build; the online .sha256 is only an optional cross-check.
 TARBALL="$WORK_DIR/$MINIROOTFS"
 
 log "downloading official Alpine minirootfs ($ALPINE_VERSION $ALPINE_ARCH)"
 if [ ! -f "$TARBALL" ]; then
-    curl -fsSL "$MINIROOTFS_URL" -o "$TARBALL"
+    # --retry-all-errors also retries transient CDN 404s; log the exact URL on
+    # failure so the next report identifies *which* fetch 404'd.
+    curl -fsSL --retry 3 --retry-all-errors --retry-delay 3 \
+        "$MINIROOTFS_URL" -o "$TARBALL" \
+        || die "failed to download minirootfs: $MINIROOTFS_URL"
 fi
-EXPECT="$(curl -fsSL "$SUMS_URL" | awk 'NR==1 {print $1}')"
-[ -n "$EXPECT" ] || die "no SHA256 in $SUMS_URL"
+
+EXPECT="${ALPINE_MINIROOTFS_SHA256:-}"
+if [ -z "$EXPECT" ]; then
+    EXPECT="$(curl -fsSL --retry 3 --retry-all-errors --retry-delay 3 \
+        "${MINIROOTFS_URL}.sha256" | awk 'NR==1 {print $1}')" \
+        || die "failed to download checksum: ${MINIROOTFS_URL}.sha256"
+fi
+[ -n "$EXPECT" ] || die "no SHA256 for $MINIROOTFS (set ALPINE_MINIROOTFS_SHA256 in manifest.env)"
 ACTUAL="$(sha256sum "$TARBALL" | awk '{print $1}')"
 [ "$ACTUAL" = "$EXPECT" ] || die "minirootfs checksum mismatch: expected $EXPECT, got $ACTUAL"
+log "minirootfs checksum verified ($ACTUAL)"
 
 log "unpacking minirootfs into rootfs staging"
 maybe_sudo tar -xzf "$TARBALL" -C "$RF"
