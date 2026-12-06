@@ -78,7 +78,8 @@ KCFLAGS=-Wno-error HOSTCFLAGS=-Wno-error \
 - 第 6 次：按用户要求改为 CI 直接封 `update.img`——新增 `70-pack.sh` 调用 `tools/afptool` + `tools/rkImageMaker`，`build.sh` 末尾执行，workflow 单独上传 `update.img` Artifact；同步更新 README / PACK.md / flash.txt。
 - 第 7 次刷机（真机）：镜像已引导进 OpenRC，但 getty 刷屏 `can't open /dev/ttyS0` / `/dev/tty1` 与 `Service 'hwdrivers' needs non existent service 'dev'`。根因是 base rootfs 用 `docker export alpine:3.24`，容器镜像删掉了整个 `/etc/init.d`。处理：`40-rootfs.sh` 改为下载官方 aarch64 minirootfs 并校验上游 SHA256（提交 `58c7f5e`）。
 - 分区号真机确认：`part list mmc 0` 显示 p1=uboot / p2=boot / p3=rootfs，原 `sysboot mmc 0:1` 读到 uboot raw FIT 导致 `Failed to mount ext2 filesystem`，已改 `mmc 0:2`；`root=` 与 DTS bootargs 同步改 p3。
-- 第 8 次改造（当前）：只读 rootfs + overlayfs——p2 缩到 64M、p3 改 squashfs 256M、新增 p4 `userdata:grow`；`initramfs/init` 改为 squashfs lower + ext4 upper/work 的 overlay 挂载；内核打开 `CONFIG_OVERLAY_FS=y`。**待本轮 CI 与真机验证**。
+- 第 8 次改造：只读 rootfs + overlayfs——p2 缩到 64M、p3 改 squashfs 256M、新增 p4 `userdata:grow`；`initramfs/init` 改为 squashfs lower + ext4 upper/work 的 overlay 挂载；内核打开 `CONFIG_OVERLAY_FS=y`。
+- 第 9 次失败：`=== downloading official Alpine minirootfs (3.24.4 aarch64) ===` 后 `curl: (22) ... 404`。根因：minirootfs 的 tar.gz 是 200，但 Alpine 3.24 的 releases 目录**没有目录级 `SHA256SUMS`**，校验文件是每个文件旁的 `<filename>.sha256`。处理：`SUMS_URL="${MINIROOTFS_URL}.sha256"`，取首字段作期望值（提交 `a643004`）。**待本轮 CI 与真机验证**。
 
 **未验证 / 本轮风险点**
 
