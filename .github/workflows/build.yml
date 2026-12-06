@@ -66,6 +66,14 @@ jobs:
             MiniLoaderAll.bin uboot.img
           ls -lh cd1000-alpine.tar.zst
 
+      - name: Upload flashable image
+        uses: actions/upload-artifact@v4
+        with:
+          name: cd1000-alpine-${{ github.sha }}-update-img
+          path: out/update.img
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:

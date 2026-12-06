@@ -10,7 +10,7 @@
 | 启动触发 | p19 `alpine_flag` 里放 `/f` → sysboot p20 `aboot` | U-Boot 直接 `sysboot mmc 0:1 ... /extlinux/extlinux.conf` |
 | U-Boot env | `bootcmd_dhcp` → `boot_android mmc 0` 兜底 | 无 `boot_android`、无 flag 判断 |
 | 根文件系统 | 含 `switch-to-*-linux`、`lib/modules/4.19.232`、独立 `/data` 分区 | 只含 Alpine 3.24 + 6.12.69 模块 |
-| 打包 | `afptool` + `rkImageMaker`（私有工具，构建机上本地封包） | CI **只交付分包 + `package-file`**；刷机前用 `tools/` 里的同一套工具本地封 `update.img` |
+| 打包 | `afptool` + `rkImageMaker`（构建机上本地封包） | CI **直接封好 `update.img`**（`tools/` 里的同一套工具在 runner 上运行），下载即刷 |
 
 ## 分区与启动链
 
@@ -36,12 +36,13 @@ configs/                    kernel .config、U-Boot defconfig、parameter/packag
 initramfs/init              initramfs /init（从 cmdline 取 root= 并带 fallback 探测）
 boot/extlinux.conf          sysboot 配置
 rootfs/overlay/             叠加到 Alpine base 的配置（inittab/tty1/ttyS0/sshd/网络…）
-scripts/                    构建流水线（00→40 + 60，由 build.sh 编排）
-                            selfcheck.sh 是 CI 预检（bash -n + nounset 反模式）
+scripts/                    构建流水线（00→40 + 60 + 70，由 build.sh 编排）
+                            selfcheck.sh 是 CI 预检（bash -n + nounset 反模式 + 可执行位）
 scripts/50-assemble.sh      可选：离线生成 GPT 整盘镜像（不在默认流水线）
 scripts/mkgpt.py            纯标准库 GPT 读写器（供 50-assemble.sh 用，零系统依赖）
-tools/                      afptool + rkImageMaker（x86-64 静态二进制，本地封包用）
-.github/workflows/build.yml GitHub Actions 全流程构建（只产分包）
+scripts/70-pack.sh          afptool + rkImageMaker 在 CI 上直接封出 update.img
+tools/                      afptool + rkImageMaker（x86-64 静态二进制，70-pack.sh 调用）
+.github/workflows/build.yml GitHub Actions 全流程构建（产出可刷 update.img + 分包）
 ```
 
 ## 本地构建（远端工作机）
@@ -59,14 +60,15 @@ cd <repo>
 
 | 文件 | 说明 |
 |---|---|
-| `package/Image/` | `MiniLoaderAll.bin`、`uboot.img`、`boot.img`、`rootfs.img`、`parameter.txt` |
+| `update.img` | **可刷镜像**（70-pack.sh 封好，下载直接用） |
+| `package/Image/` | `MiniLoaderAll.bin`、`uboot.img`、`boot.img`、`rootfs.img`、`parameter.txt`（分包，供检查/重封） |
 | `package/package-file` | afptool 用的清单（纯 `name<TAB>path`，路径相对 `package/`） |
-| `PACK.md` | 封包命令 + 分区布局说明 |
+| `PACK.md` | 刷机命令 + 手动重封方法 + 分区布局 |
 | `Image` / `rk3528-cd1000-linux.dtb` / `initramfs` | 内核与启动文件（另存一份便于取用） |
 | `MiniLoaderAll.bin` / `uboot.img` | bootloader（另存一份） |
-| `SHA256SUMS` / `flash.txt` | 校验与刷机说明 |
+| `SHA256SUMS` / `flash.txt` | 校验与刷机说明（含 `update.img`） |
 
-**CI 不产出 `update.img`**，也不产出 GPT 整盘镜像；封包是刷机前的一个本地步骤。
+CI 不产出 GPT 整盘镜像；`update.img` 由 `70-pack.sh` 在 runner 上直接封好，无需再本地封包。
 
 ## GitHub Actions
 
@@ -74,22 +76,23 @@ cd <repo>
 
 1. 安装交叉工具链、dtc、e2fsprogs、qemu-user-static、zstd 等（**不需要 `gptfdisk`**）；
 2. `docker/setup-qemu-action` 注册 arm64 binfmt；
-3. `./scripts/build.sh --ci` 完成源码拉取、打补丁、编译 U-Boot/内核/DTB/模块、构建 Alpine rootfs 与 initramfs、生成分区镜像；最后 `60-package.sh` 只把它们收拢成 `out/package/` 分包 + `package-file` + 动态生成的 `parameter.txt`；
-4. 稀疏镜像压缩为 `cd1000-alpine.tar.zst` 上传为 Artifact。
+3. `./scripts/build.sh --ci` 完成源码拉取、打补丁、编译 U-Boot/内核/DTB/模块、构建 Alpine rootfs 与 initramfs、生成分区镜像；`60-package.sh` 收拢成 `out/package/` 分包 + `package-file` + 动态生成的 `parameter.txt`；
+4. `70-pack.sh` 调用 `tools/` 里的 `afptool` + `rkImageMaker` **直接封出 `out/update.img`**；
+5. 上传两个 Artifact：`cd1000-alpine-<sha>-update-img`（可刷 `update.img`，单独下载）和 `cd1000-alpine-<sha>`（稀疏分包压缩的 `cd1000-alpine.tar.zst` + 说明文件）。
 
-**CI 不调用** `tools/` 里的 `afptool`/`rkImageMaker`（它们只供你本地封包），不依赖设备、不依赖任何私有打包工具或私有镜像；全部构建输入都是公开仓库 + 本仓库文件。`tools/` 的两个静态二进制只是随仓库分发，方便你在任意 x86-64 Linux 上封包。
+CI 不依赖设备、不依赖任何私有镜像或私有打包服务；全部构建输入都是公开仓库 + 本仓库文件。`tools/` 的两个静态二进制随仓库分发，由 `70-pack.sh` 在 x86-64 runner 上直接调用。
 
 ## 刷机
 
 ```bash
-# 1) 刷机前本地封包（在仓库根目录，out/package 为 CI 产物解压后的目录）
+# CI 已封好 update.img，下载 "-update-img" Artifact 后直接在 x86-64 Linux 上刷：
+upgrade_tool UF update.img     # 设备先进 maskrom
+
+# 可选：需要用分包重封时（在仓库根目录，out/package 为分包产物）
 cd out/package
 ../../tools/afptool -pack ./ update.raw.img
 ../../tools/rkImageMaker -RK3528 Image/MiniLoaderAll.bin \
     update.raw.img update.img -os_type:androidos
-
-# 2) 刷机（设备先进 maskrom）
-upgrade_tool UF out/package/update.img
 
 # 可选：离线生成 GPT 整盘镜像后用 rkdeveloptool 直刷（不在默认 CI 产物里）
 # INCLUDE_GPT=1 ./scripts/build.sh --ci
@@ -101,4 +104,4 @@ upgrade_tool UF out/package/update.img
 
 ## 状态与限制
 
-见 [KNOWN-ISSUES.md](KNOWN-ISSUES.md)。特别注意：**GitHub Actions 全流程尚未跑通**——首次运行在 `apt-get install gptfdisk` 处失败，现已改为「CI 只产分包」，彻底移除该依赖；改动后仍需重跑一次 CI 确认。
+见 [KNOWN-ISSUES.md](KNOWN-ISSUES.md)。CI 已迭代修复 `gptfdisk` 依赖、`set -u` 自引用、loader 命名、boot 目录权限、脚本可执行位等问题；当前版本在 CI 上直接封 `update.img`，需以最新一次 Actions 结果为准。

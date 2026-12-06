@@ -76,24 +76,27 @@ log "writing packing / flashing notes"
 cat > "$OUT_DIR/PACK.md" <<EOF
 # CD1000 standalone Alpine — $BUILD_ID
 
-CI delivers **sub-images only**. Pack the final update.img locally before flashing.
+CI produces a flashable \`out/update.img\` directly (step 70-pack.sh).
+Download it and flash — no local packing needed.
 
-## 1. Pack (from the repository root)
+Sub-images in \`out/package/\` are kept for inspection / re-packing.
+
+## Flash
+
+\`\`\`bash
+upgrade_tool UF update.img     # device must be in maskrom
+\`\`\`
+
+## Re-pack manually (optional)
+
+\`tools/\` contains two static x86-64 binaries (no shared-library
+dependencies), so this works on any x86-64 Linux host:
 
 \`\`\`bash
 cd out/package
 ../../tools/afptool -pack ./ update.raw.img
 ../../tools/rkImageMaker -RK3528 Image/MiniLoaderAll.bin \\
     update.raw.img update.img -os_type:androidos
-\`\`\`
-
-\`tools/\` contains two static x86-64 binaries (no shared-library
-dependencies), so this works on any x86-64 Linux host.
-
-## 2. Flash
-
-\`\`\`bash
-upgrade_tool UF out/package/update.img     # device must be in maskrom
 \`\`\`
 
 ## Layout (generated, do not edit by hand)
@@ -110,10 +113,10 @@ EOF
 
 cat > "$OUT_DIR/flash.txt" <<EOF
 # CD1000 standalone Alpine — $BUILD_ID
-# CI output: out/package/ (sub-images + package-file), NOT a flashable image.
+# CI output: out/update.img is flashable; out/package/ holds the sub-images.
 #
-# Pack first (see PACK.md), then:
-#   upgrade_tool UF out/package/update.img
+# Flash (device in maskrom):
+#   upgrade_tool UF update.img
 #
 # Optional GPT whole-disk image (offline, not produced by CI):
 #   INCLUDE_GPT=1 ./scripts/build.sh --ci

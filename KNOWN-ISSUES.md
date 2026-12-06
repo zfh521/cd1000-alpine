@@ -71,12 +71,15 @@ KCFLAGS=-Wno-error HOSTCFLAGS=-Wno-error \
   - 顺带修复下一个必然失败点：`20-uboot.sh` 裸 `make` 改为厂商 `make.sh`（见第 2 节）。
 - 第 3 次运行：`U-Boot 编译成功`（`Platform RK3528 is build OK`、`uboot.img (FIT...) is ready`、`rk3528_spl_loader_v1.11.106.bin ... is ready`，GCC 13 也通过），但 `20-uboot.sh` 报 `make.sh did not produce rk3528_loader_*.bin`。
   - 根因：脚本硬编码 `rk3528_loader_*.bin`；CI 固定 commit 的 rkbin 走 SPL 打包路径，产物叫 `rk3528_spl_loader_v1.11.106.bin`（见第 2 节）。
-  - 处理：改为按优先级通配匹配 + rkbin 树兜底 + 失败时打印候选 `.bin`；已用假文件名在 bash 下验证 CI / 老 / 共存 / 诱饵四种场景。**改动后待第 4 次运行确认**。
+  - 处理：改为按优先级通配匹配 + rkbin 树兜底 + 失败时打印候选 `.bin`；已用假文件名在 bash 下验证 CI / 老 / 共存 / 诱饵四种场景。
+- 第 4 次失败：`40-rootfs.sh` 在把 Image/dtb/initramfs 拷进 `out/work/boot` 前就 `chown -R 0:0 "$BOOT"`，runner 用户随后 `cp` 得到 `Permission denied`。处理：`$BOOT` 的 chown 延后到拷贝完成、`mke2fs` 之前。
+- 第 5 次失败：`scripts/60-package.sh` 在 git 中模式为 `100644`，`build.sh` 直接执行报 `Permission denied`（exit 126）。处理：`chmod +x`，并在 `selfcheck.sh` 加可执行位预检。此时 boot.img/rootfs.img/initramfs 均已成功生成（见 2026-12-06 日志）。
+- 第 6 次（当前）：按用户要求改为 CI 直接封 `update.img`——新增 `70-pack.sh` 调用 `tools/afptool` + `tools/rkImageMaker`，`build.sh` 末尾执行，workflow 单独上传 `update.img` Artifact；同步更新 README / PACK.md / flash.txt。**待本次运行确认**。
 
 **未验证**
 
 - GitHub Actions 全流程（需重跑确认）。
-- `afptool` / `rkImageMaker` 在干净 runner 上的端到端打包：按用户要求**不做本地验证**，封包由用户在刷机前执行（命令见 `out/PACK.md`）。
+- `afptool` / `rkImageMaker` 在干净 runner 上的端到端打包：现由 CI 的 `70-pack.sh` 执行（即第 6 次运行要验证的部分）；不再需要用户刷机前手动封包。
 - ~~U-Boot 2017.09 在 Ubuntu 24.04 / GCC 13 下的编译~~ → **第 3 次运行已证实通过**（厂商 `make.sh` + `KCFLAGS/HOSTCFLAGS=-Wno-error` 生效）。
 - 温复位加固后的 OTG 软重启压测（见第 1 节）。
 
@@ -91,6 +94,6 @@ KCFLAGS=-Wno-error HOSTCFLAGS=-Wno-error \
 
 ## 6. tools/ 私有二进制与分发授权
 
-`tools/afptool`、`tools/rkImageMaker` 来自 Rockchip SocToolKit v2.54，是 x86-64 静态链接的私有二进制（各约 1.9 MB），与双系统固件 `build_firmware.sh` 使用的原件一致。**CI 不调用它们**，只供本地封包。
+`tools/afptool`、`tools/rkImageMaker` 来自 Rockchip SocToolKit v2.54，是 x86-64 静态链接的私有二进制（各约 1.9 MB），与双系统固件 `build_firmware.sh` 使用的原件一致。**CI 通过 `70-pack.sh` 直接调用它们封 `update.img`**。
 
-若本仓库计划公开到 GitHub，请先确认这两个工具的分发授权；否则把 `tools/afptool`、`tools/rkImageMaker` 加入 `.gitignore` 并在本地单独保存（封包命令不变，`out/PACK.md` 里的 `../../tools/` 路径改成你的实际路径即可）。
+若本仓库计划公开到 GitHub，请先确认这两个工具的分发授权；否则把 `tools/afptool`、`tools/rkImageMaker` 加入 `.gitignore`，并把 `70-pack.sh` 改成从私有位置读取（或设置 `USE_PREBUILT_UBOOT` 之类的开关跳过封包步骤）。

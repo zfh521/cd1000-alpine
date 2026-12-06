@@ -4,8 +4,8 @@
 #   ./scripts/build.sh --local   copy the trees linked by sources/link-sources.sh
 #   INCLUDE_GPT=1 ...            also build an offline GPT whole-disk image
 #
-# Default output is sub-images + package-file only (60-package.sh); the final
-# update.img is packed by the user before flashing (tools/afptool + rkImageMaker).
+# Default output includes a flashable update.img, packed in CI by 70-pack.sh
+# (tools/afptool + rkImageMaker). Sub-images + package-file are kept alongside it.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
@@ -19,6 +19,7 @@ mkdir -p "$OUT_DIR" "$WORK_DIR"
 "$ROOT/scripts/30-kernel.sh"
 "$ROOT/scripts/40-rootfs.sh"
 "$ROOT/scripts/60-package.sh"
+"$ROOT/scripts/70-pack.sh"
 
 if [ "${INCLUDE_GPT:-0}" = "1" ]; then
     log "optional: GPT whole-disk image"
