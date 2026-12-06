@@ -38,8 +38,10 @@ docker run --rm --platform linux/arm64 -v "$IRD:/ird" "alpine:$ALPINE_BRANCH" sh
 '
 cp "$ROOT/initramfs/init" "$IRD/init"
 
-# Everything inside the images must be root-owned.
-maybe_sudo chown -R 0:0 "$RF" "$IRD" "$BOOT"
+# Files inside the images must be root-owned. Leave $BOOT alone until AFTER
+# the copies below: chowning it to root:root 0755 here makes the unprivileged
+# `cp` in CI fail with "Permission denied".
+maybe_sudo chown -R 0:0 "$RF" "$IRD"
 maybe_sudo chmod 0755 "$IRD/init" "$IRD/bin/busybox"
 
 ( cd "$IRD" && find . -print0 | cpio --null -o -H newc | gzip -9 > "$OUT_DIR/initramfs" )
