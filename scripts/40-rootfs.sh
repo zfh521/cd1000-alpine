@@ -37,11 +37,22 @@ docker run --rm --platform linux/arm64 -v "$RF:/rootfs" -e CD_HASH="$HASH" \
     "alpine:$ALPINE_BRANCH" sh -c \
     'sed -i "s|^root:[^:]*:|root:${CD_HASH}:|" /rootfs/etc/shadow'
 
-log "building initramfs (busybox-static + /init)"
+log "building initramfs (busybox-static + real mke2fs + /init)"
 docker run --rm --platform linux/arm64 -v "$IRD:/ird" "alpine:$ALPINE_BRANCH" sh -c '
-    apk add --no-cache busybox-static >/dev/null 2>&1
+    apk add --no-cache busybox-static e2fsprogs >/dev/null 2>&1
     if [ -f /bin/busybox.static ]; then cp /bin/busybox.static /ird/bin/busybox
     else cp /bin/busybox /ird/bin/busybox; fi
+    # busybox-static has NO mke2fs applet ("mke2fs: applet not found"), so the
+    # first-boot formatting of p4 must use the real e2fsprogs binary. Copy it
+    # plus every shared library ldd reports (loader included) into the
+    # initramfs at the SAME paths, so the dynamic linker resolves them at boot.
+    mkdir -p /ird/sbin /ird/lib /ird/usr/lib /ird/etc
+    cp /sbin/mke2fs /ird/sbin/mke2fs
+    cp /etc/mke2fs.conf /ird/etc/mke2fs.conf 2>/dev/null || :
+    ldd /sbin/mke2fs | grep -oE "/[^ ]+" | sort -u | while read f; do
+        mkdir -p "/ird$(dirname "$f")"
+        cp "$f" "/ird$f"
+    done
 '
 cp "$ROOT/initramfs/init" "$IRD/init"
 

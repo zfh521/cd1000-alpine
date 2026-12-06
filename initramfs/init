@@ -10,10 +10,13 @@
 
 BB=/bin/busybox
 
+# /proc, /sys, /dev are NOT baked into the initramfs cpio image; create the
+# mountpoints here. The kernel already mounted devtmpfs on /dev before /init,
+# so the devtmpfs mount below is a best-effort no-op in that case.
+$BB mkdir -p /proc /sys /dev /lower /overlay /root
 $BB mount -t proc proc /proc
 $BB mount -t sysfs sysfs /sys
 $BB mount -t devtmpfs devtmpfs /dev 2>/dev/null
-$BB mkdir -p /lower /overlay /root
 
 fail() {
 	echo "INITRAMFS: $*"
@@ -22,9 +25,10 @@ fail() {
 	exec $BB sh
 }
 
-# root= comes from extlinux.conf and points at p3.
+# root= comes from extlinux.conf and points at p3. If /proc/cmdline is empty
+# (e.g. proc failed to mount) we fall back to probing p3 on every eMMC below.
 ROOT_DEV=""
-for x in $($BB cat /proc/cmdline); do
+[ -r /proc/cmdline ] && for x in $($BB cat /proc/cmdline); do
 	case "$x" in
 		root=*) ROOT_DEV="${x#root=}" ;;
 	esac
@@ -53,7 +57,16 @@ fi
 BASE="${LOWER%p*}"
 if [ "$BASE" = "$LOWER" ]; then BASE="/dev/mmcblk0"; fi
 DATA_CANDIDATES="$BASE"p4
-for n in 0 1 2; do DATA_CANDIDATES="$DATA_CANDIDATES /dev/mmcblk${n}p4"; done
+for n in 0 1 2; do
+	[ "/dev/mmcblk${n}p4" = "$DATA_CANDIDATES" ] || \
+		DATA_CANDIDATES="$DATA_CANDIDATES /dev/mmcblk${n}p4"
+done
+
+# Real mke2fs (from e2fsprogs) is bundled in the initramfs; busybox-static has
+# no mke2fs applet. Keep stderr visible here so a format failure is diagnosable
+# instead of being silently swallowed.
+MKE2FS=/sbin/mke2fs
+[ -x "$MKE2FS" ] || MKE2FS=""
 
 mount_data() {
 	[ -b "$1" ] || return 1
@@ -61,10 +74,9 @@ mount_data() {
 	# Never formats an already-mountable ext4, so user data is preserved.
 	if ! $BB mount -t ext4 -o rw,noatime "$1" /overlay 2>/dev/null; then
 		echo "INITRAMFS: formatting $1 as ext4 (first boot)"
-		$BB mke2fs -F -q -t ext4 -L userdata "$1" 2>/dev/null \
-			|| $BB mke2fs -F -q -L userdata "$1" 2>/dev/null \
-			|| return 1
-		$BB mount -t ext4 -o rw,noatime "$1" /overlay 2>/dev/null || return 1
+		[ -n "$MKE2FS" ] || { echo "INITRAMFS: mke2fs not found in initramfs"; return 1; }
+		"$MKE2FS" -F -q -t ext4 -L userdata "$1" || return 1
+		$BB mount -t ext4 -o rw,noatime "$1" /overlay || return 1
 	fi
 	return 0
 }
