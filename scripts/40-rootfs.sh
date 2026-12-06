@@ -18,8 +18,8 @@ mkdir -p "$RF" "$IRD/bin" "$BOOT/extlinux" "$OUT_DIR"
 # The minirootfs is the real, unmodified base system with a complete /etc/init.d.
 MINIROOTFS="alpine-minirootfs-${ALPINE_VERSION}-${ALPINE_ARCH}.tar.gz"
 MINIROOTFS_URL="https://dl-cdn.alpinelinux.org/alpine/v${ALPINE_BRANCH}/releases/${ALPINE_ARCH}/${MINIROOTFS}"
-# Alpine 3.24 does not publish a directory-level SHA256SUMS: each release file
-# has its own `<filename>.sha256` sibling ("<hex>  <filename>"). We pin that
+# Alpine releases do not publish a directory-level SHA256SUMS: each release
+# file has its own `<filename>.sha256` sibling ("<hex>  <filename>"). We pin that
 # hash in sources/manifest.env so a transient 404 on the CDN's checksum file
 # cannot fail the build; the online .sha256 is only an optional cross-check.
 TARBALL="$WORK_DIR/$MINIROOTFS"

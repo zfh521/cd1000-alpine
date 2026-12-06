@@ -9,7 +9,7 @@
 | 分区 | 22 个（含 system/vendor/oem/userdata/…） | 4 个：`uboot` + `boot`(ext4) + `rootfs`(squashfs 只读) + `userdata`(ext4，overlayfs 可写层) |
 | 启动触发 | p19 `alpine_flag` 里放 `/f` → sysboot p20 `aboot` | U-Boot 直接 `sysboot mmc 0:2 ... /extlinux/extlinux.conf` |
 | U-Boot env | `bootcmd_dhcp` → `boot_android mmc 0` 兜底 | 无 `boot_android`、无 flag 判断 |
-| 根文件系统 | 含 `switch-to-*-linux`、`lib/modules/4.19.232`、独立 `/data` 分区 | Alpine 3.24 + 6.12.69 模块，只读 squashfs；`apk add` 与配置写入 overlayfs 的 userdata 分区，断电不丢 |
+| 根文件系统 | 含 `switch-to-*-linux`、`lib/modules/4.19.232`、独立 `/data` 分区 | Alpine 3.25 (latest-stable) + 6.12.69 模块，只读 squashfs；`apk add` 与配置写入 overlayfs 的 userdata 分区，断电不丢 |
 | 打包 | `afptool` + `rkImageMaker`（构建机上本地封包） | CI **直接封好 `update.img`**（`tools/` 里的同一套工具在 runner 上运行），下载即刷 |
 
 ## 分区与启动链
