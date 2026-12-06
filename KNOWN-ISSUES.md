@@ -57,9 +57,10 @@ KCFLAGS=-Wno-error HOSTCFLAGS=-Wno-error \
 
 - 5 个补丁对 pristine HEAD `git apply --check` 全部通过；再用构建脚本实际使用的 `patch -p1 --dry-run --forward` 复验，5/5 通过。
 - 全部 shell 脚本 `bash -n`、`mkgpt.py` 语法、`.github/workflows/build.yml` YAML 解析通过；`scripts/selfcheck.sh` 预检（含 nounset 反模式扫描）通过。
-- GPT 布局扇区算术静态验证通过（可选离线路径）：loader@64、uboot@16384、p1@32768 互不重叠，p2 末尾落在磁盘范围内。
+- GPT 布局扇区算术静态验证通过（可选离线路径）：loader@64、uboot@16384、p1@32768 互不重叠，p2 末尾落在磁盘范围内。**注意**：`50-assemble.sh` / `mkgpt.py` 的离线 GPT 只建 boot+rootfs 两分区，不建 p4 userdata，与当前 overlayfs 方案不兼容；默认 CI 路径（parameter.txt）才是有效路径。
 - `tools/` 两个二进制经 `file`/`ldd` 确认为 x86-64 **静态链接**、无动态库依赖；SHA256 与远端构建机原件一致。
-- 内核 Image/dtb/modules、Alpine rootfs + `mke2fs -d`、initramfs cpio 与远端已跑通的流程一致。
+- 内核 Image/dtb/modules、Alpine rootfs（现为 `mksquashfs -comp xz`）、initramfs cpio 与远端已跑通的流程一致。
+- 内核 config 已确认 `CONFIG_SQUASHFS=y`（ZLIB/XZ/LZO 解压均开）、`CONFIG_DEVTMPFS=y`、`CONFIG_EXT4_FS=y`；本次补开 `CONFIG_OVERLAY_FS=y`，需勾选 `build_kernel` 重编内核。
 
 **CI 运行记录**
 
@@ -74,12 +75,19 @@ KCFLAGS=-Wno-error HOSTCFLAGS=-Wno-error \
   - 处理：改为按优先级通配匹配 + rkbin 树兜底 + 失败时打印候选 `.bin`；已用假文件名在 bash 下验证 CI / 老 / 共存 / 诱饵四种场景。
 - 第 4 次失败：`40-rootfs.sh` 在把 Image/dtb/initramfs 拷进 `out/work/boot` 前就 `chown -R 0:0 "$BOOT"`，runner 用户随后 `cp` 得到 `Permission denied`。处理：`$BOOT` 的 chown 延后到拷贝完成、`mke2fs` 之前。
 - 第 5 次失败：`scripts/60-package.sh` 在 git 中模式为 `100644`，`build.sh` 直接执行报 `Permission denied`（exit 126）。处理：`chmod +x`，并在 `selfcheck.sh` 加可执行位预检。此时 boot.img/rootfs.img/initramfs 均已成功生成（见 2026-12-06 日志）。
-- 第 6 次（当前）：按用户要求改为 CI 直接封 `update.img`——新增 `70-pack.sh` 调用 `tools/afptool` + `tools/rkImageMaker`，`build.sh` 末尾执行，workflow 单独上传 `update.img` Artifact；同步更新 README / PACK.md / flash.txt。**待本次运行确认**。
+- 第 6 次：按用户要求改为 CI 直接封 `update.img`——新增 `70-pack.sh` 调用 `tools/afptool` + `tools/rkImageMaker`，`build.sh` 末尾执行，workflow 单独上传 `update.img` Artifact；同步更新 README / PACK.md / flash.txt。
+- 第 7 次刷机（真机）：镜像已引导进 OpenRC，但 getty 刷屏 `can't open /dev/ttyS0` / `/dev/tty1` 与 `Service 'hwdrivers' needs non existent service 'dev'`。根因是 base rootfs 用 `docker export alpine:3.24`，容器镜像删掉了整个 `/etc/init.d`。处理：`40-rootfs.sh` 改为下载官方 aarch64 minirootfs 并校验上游 SHA256（提交 `58c7f5e`）。
+- 分区号真机确认：`part list mmc 0` 显示 p1=uboot / p2=boot / p3=rootfs，原 `sysboot mmc 0:1` 读到 uboot raw FIT 导致 `Failed to mount ext2 filesystem`，已改 `mmc 0:2`；`root=` 与 DTS bootargs 同步改 p3。
+- 第 8 次改造（当前）：只读 rootfs + overlayfs——p2 缩到 64M、p3 改 squashfs 256M、新增 p4 `userdata:grow`；`initramfs/init` 改为 squashfs lower + ext4 upper/work 的 overlay 挂载；内核打开 `CONFIG_OVERLAY_FS=y`。**待本轮 CI 与真机验证**。
 
-**未验证**
+**未验证 / 本轮风险点**
 
-- GitHub Actions 全流程（需重跑确认）。
-- `afptool` / `rkImageMaker` 在干净 runner 上的端到端打包：现由 CI 的 `70-pack.sh` 执行（即第 6 次运行要验证的部分）；不再需要用户刷机前手动封包。
+- 只读 rootfs + overlayfs 全链路（需本轮 CI + 真机确认）：
+  1. `afptool` 对 `parameter.txt` 里 `userdata:grow` 且 package-file 无对应镜像的处理——这是 Rockchip 标准组合，理论上通过，待封包验证。
+  2. BusyBox `mke2fs -t ext4` 首次格式化 p4 是否可用；脚本已内建不带 `-t` 的兜底（ext2 也能被 ext4 驱动挂载）。
+  3. 内核 `CONFIG_OVERLAY_FS=y` 后必须勾选 `build_kernel`，不能复用旧缓存的 Image/modules。
+  4. overlay 挂载后 `/dev` 的延续：initramfs 额外把 devtmpfs 挂到新 root 的 `/dev`，确保 getty 能打开 `/dev/ttyS0`、`/dev/tty1`。
+- `afptool` / `rkImageMaker` 端到端打包已由 CI 的 `70-pack.sh` 承担，不再需要用户刷机前手动封包。
 - ~~U-Boot 2017.09 在 Ubuntu 24.04 / GCC 13 下的编译~~ → **第 3 次运行已证实通过**（厂商 `make.sh` + `KCFLAGS/HOSTCFLAGS=-Wno-error` 生效）。
 - 温复位加固后的 OTG 软重启压测（见第 1 节）。
 
@@ -88,9 +96,9 @@ KCFLAGS=-Wno-error HOSTCFLAGS=-Wno-error \
 ## 5. 其他
 
 - HDMI 控制台：内核 fbcon 正常，登录终端靠 `rootfs/overlay/etc/inittab` 的 `tty1::respawn:/sbin/getty 38400 tty1`（`console=tty0` 在 bootargs 中）。
-- root 分区设备号：GPT 分区为 p1=uboot / p2=boot / p3=rootfs（真机 `part list mmc 0` 已确认）。`sysboot mmc 0:2` 从 p2 读 extlinux，内核 `root=/dev/mmcblk0p3`；设备可能枚举为 `mmcblk2`，`initramfs/init` 会按 p3→p2→p1 顺序探测 `mmcblk0/1/2`，不依赖固定编号。
+- root 分区设备号：GPT 分区为 p1=uboot / p2=boot / p3=rootfs / p4=userdata（真机 `part list mmc 0` 已确认前三个）。`sysboot mmc 0:2` 从 p2 读 extlinux，内核 `root=/dev/mmcblk0p3`（ro squashfs）；设备可能枚举为 `mmcblk2`，`initramfs/init` 会先按 cmdline 的 `root=` 探测 squashfs，再扫描 `mmcblk0/1/2` 的 p3/p2，userdata 从同一磁盘的 p4 推导并回退扫描，不依赖固定编号。
 - 第 7 次刷机失败（真机验证）：`sysboot mmc 0:1 ...` 报 `Failed to mount ext2 filesystem`——p1 是 uboot 的 raw FIT 镜像，不是 ext4。修正为 `mmc 0:2`（boot），并同步 `root=`、DTS bootargs、initramfs 探测列表、文档分区图。此前 `Failed to load DTB, ret=-19` / `Failed to get kernel dtb, ret=-22` 是 U-Boot 找不到 kernel-dtb 分区的无害告警，sysboot 从 extlinux.conf 的 `FDT /rk3528-cd1000-linux.dtb` 自行加载。
-- `rootfs/overlay/etc/fstab` 不再挂载独立 `/data` 分区（单系统无此分区）。
+- `rootfs/overlay/etc/fstab` 不挂载 userdata：它由 initramfs 挂成 overlayfs 的 upperdir，以 `/` 的形式呈现，不对应 fstab 里的独立挂载点。
 - `aic8800_*`（WiFi）模块在 6.12.69 模块树中可能不存在，`/etc/modules` 里保留为注释，避免启动报错。
 
 ## 6. tools/ 私有二进制与分发授权

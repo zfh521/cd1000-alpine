@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# Build Alpine rootfs, initramfs and the two ext4 partition images.
+# Build Alpine rootfs, initramfs, the ext4 boot image and the read-only
+# squashfs rootfs image. The writable layer (p4 userdata) is created on first
+# boot by initramfs/init and is deliberately not produced here.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 load_manifest
-for t in curl docker cpio gzip openssl mke2fs sha256sum tar; do need "$t"; done
+for t in curl docker cpio gzip openssl mke2fs mksquashfs sha256sum tar; do need "$t"; done
 
 RF="$WORK_DIR/rootfs"
 IRD="$WORK_DIR/initramfs"
@@ -69,10 +71,12 @@ maybe_sudo chown -R 0:0 "$BOOT"
 maybe_sudo mke2fs -t ext4 -F -q -L boot -b 4096 -d "$BOOT" \
     "$OUT_DIR/boot.img" "$BOOT_SIZE"
 
-log "creating rootfs partition image ($ROOTFS_SIZE)"
-maybe_sudo mke2fs -t ext4 -F -q -L alpine_root -b 4096 -m 1 \
-    -O ^metadata_csum,^64bit,^orphan_file \
-    -E lazy_itable_init=1,lazy_journal_init=1 \
-    -d "$RF" "$OUT_DIR/rootfs.img" "$ROOTFS_SIZE"
+log "creating read-only rootfs partition image (squashfs/xz, $ROOTFS_SIZE hint)"
+# squashfs has no fixed partition size: the image is exactly as large as its
+# compressed content. ROOTFS_SIZE only sizes the GPT partition in parameter.txt.
+# -noappend is required so a rebuild replaces, rather than appends to, an old
+# image left in out/. Run as root because /etc/shadow is 0600 root-owned.
+maybe_sudo mksquashfs "$RF" "$OUT_DIR/rootfs.img" \
+    -noappend -comp xz -b 1M -quiet
 
 sha256sum "$OUT_DIR/boot.img" "$OUT_DIR/rootfs.img" "$OUT_DIR/initramfs"

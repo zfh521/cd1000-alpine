@@ -6,10 +6,10 @@
 
 | 项目 | 旧双系统固件 | 本仓库 |
 |---|---|---|
-| 分区 | 22 个（含 system/vendor/oem/userdata/…） | 2 个：`boot`(ext4) + `rootfs`(ext4) |
+| 分区 | 22 个（含 system/vendor/oem/userdata/…） | 4 个：`uboot` + `boot`(ext4) + `rootfs`(squashfs 只读) + `userdata`(ext4，overlayfs 可写层) |
 | 启动触发 | p19 `alpine_flag` 里放 `/f` → sysboot p20 `aboot` | U-Boot 直接 `sysboot mmc 0:2 ... /extlinux/extlinux.conf` |
 | U-Boot env | `bootcmd_dhcp` → `boot_android mmc 0` 兜底 | 无 `boot_android`、无 flag 判断 |
-| 根文件系统 | 含 `switch-to-*-linux`、`lib/modules/4.19.232`、独立 `/data` 分区 | 只含 Alpine 3.24 + 6.12.69 模块 |
+| 根文件系统 | 含 `switch-to-*-linux`、`lib/modules/4.19.232`、独立 `/data` 分区 | Alpine 3.24 + 6.12.69 模块，只读 squashfs；`apk add` 与配置写入 overlayfs 的 userdata 分区，断电不丢 |
 | 打包 | `afptool` + `rkImageMaker`（构建机上本地封包） | CI **直接封好 `update.img`**（`tools/` 里的同一套工具在 runner 上运行），下载即刷 |
 
 ## 分区与启动链
@@ -17,12 +17,15 @@
 ```
 LBA 64        MiniLoaderAll.bin  (TPL+SPL，来自 rkbin)
 LBA 16384     GPT p1  uboot     4M    FIT   uboot.img
-LBA 32768     GPT p2  boot      256M  ext4  /Image /rk3528-cd1000-linux.dtb
+LBA 32768     GPT p2  boot      64M   ext4  /Image /rk3528-cd1000-linux.dtb
                                       /initramfs /extlinux/extlinux.conf
-GPT p3        rootfs            1.5G  ext4  Alpine 3.24 (默认，可覆盖)
+LBA 0x28000   GPT p3  rootfs    256M  squashfs 只读（镜像实际约 40~60M）
+LBA 0xa8000   GPT p4  userdata  grow   ext4（首次启动格式化，不封镜像）
 ```
 
-`boot` 与 `rootfs` 的起始扇区与 `configs/parameter-single.txt` 一致；GPT 分区号为 p1=uboot / p2=boot / p3=rootfs。U-Boot 的 `bootcmd` 用 `sysboot mmc 0:2` 从 p2 读 extlinux 配置，内核 `root=/dev/mmcblk0p3`，initramfs 挂载 p3 后 `switch_root`。
+`boot` 与 `rootfs` 的起始扇区与 `configs/parameter-single.txt` 一致；GPT 分区号为 p1=uboot / p2=boot / p3=rootfs / p4=userdata。U-Boot 的 `bootcmd` 用 `sysboot mmc 0:2` 从 p2 读 extlinux 配置，内核 `root=/dev/mmcblk0p3`（ro，squashfs），initramfs 挂载 p3 为 lowerdir、把 p4 格式化并作为 upperdir/workdir 挂 overlayfs 到 `/`，然后 `switch_root`。
+
+**`apk add` 装的软件和配置放哪**：整个 `/` 都是 overlay，写入 `/usr`、`/etc`、`/lib/apk/db` 的任何文件都会 copy-up 到 p4。重启后仍在；只重刷 p3 squashfs 而保留 p4，已装软件和配置也还在。`update.img` 不含 userdata 镜像，所以逻辑大小只有约百 MB。
 
 ## 目录
 
@@ -78,7 +81,7 @@ CI 不产出 GPT 整盘镜像；`update.img` 由 `70-pack.sh` 在 runner 上直�
 |---|---|---|
 | `build_kernel` | 勾选 | 取消勾选则复用缓存的 `Image` / DTB / `kernel-release.txt` / `lib/modules`，跳过内核编译 |
 | `build_uboot` | 勾选 | 取消勾选则复用缓存的 `MiniLoaderAll.bin` / `uboot.img`，跳过 U-Boot 编译 |
-| `rootfs_size` | `1536M` | rootfs 分区大小（mke2fs 语法） |
+| `rootfs_size` | `256M` | p3 rootfs 分区大小（squashfs 镜像本身按内容大小，不占满分区） |
 
 - 缓存按“影响该产物的源码 hash”做 key（`actions/cache`）：`manifest.env`、对应补丁目录、板级 DTS/config、构建脚本任一变化都会使缓存失效并强制重编译；源码未变时可放心复用。
 - **首次使用缓存前，先跑一次两个都勾选的完整构建**填充 cache；之后改 rootfs/打包脚本时可只取消内核/U-Boot 勾选来加速。缓存 miss 时构建会明确报错，不会产出一个缺件的镜像。
@@ -86,7 +89,7 @@ CI 不产出 GPT 整盘镜像；`update.img` 由 `70-pack.sh` 在 runner 上直�
 
 Ubuntu runner 上：
 
-1. 安装交叉工具链、dtc、e2fsprogs、qemu-user-static、zstd 等（**不需要 `gptfdisk`**）；
+1. 安装交叉工具链、dtc、e2fsprogs、squashfs-tools、qemu-user-static、zstd 等（**不需要 `gptfdisk`**）；
 2. `docker/setup-qemu-action` 注册 arm64 binfmt；
 3. `./scripts/build.sh --ci`：按勾选结果复用/编译 U-Boot 与内核，构建 Alpine rootfs（官方 minirootfs）与 initramfs、生成分区镜像；`60-package.sh` 收拢成 `out/package/` 分包 + `package-file` + 动态生成的 `parameter.txt`；
 4. `70-pack.sh` 调用 `tools/` 里的 `afptool` + `rkImageMaker` **直接封出 `out/update.img`**；

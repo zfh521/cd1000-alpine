@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       rootfs_size:
-        description: 'rootfs partition size (mke2fs syntax, e.g. 1536M or 3G)'
+        description: 'p3 rootfs partition size (squashfs image is smaller, e.g. 256M or 512M)'
         required: false
-        default: '1536M'
+        default: '256M'
       build_kernel:
         description: 'Rebuild kernel (Image, DTB, modules). Uncheck to reuse cached artifacts.'
         type: boolean
@@ -26,7 +26,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
-      ROOTFS_SIZE: ${{ inputs.rootfs_size || '1536M' }}
+      ROOTFS_SIZE: ${{ inputs.rootfs_size || '256M' }}
       BUILD_KERNEL: ${{ inputs.build_kernel }}
       BUILD_UBOOT: ${{ inputs.build_uboot }}
       GIT_SHA: ${{ github.sha }}
@@ -52,7 +52,7 @@ jobs:
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             gcc-aarch64-linux-gnu \
             device-tree-compiler u-boot-tools \
-            e2fsprogs rsync patch cpio gzip zstd tar \
+            e2fsprogs squashfs-tools rsync patch cpio gzip zstd tar \
             git make bc bison flex libssl-dev libelf-dev libncurses-dev \
             python3 openssl curl qemu-user-static ca-certificates
 
@@ -66,6 +66,7 @@ jobs:
           aarch64-linux-gnu-gcc --version | head -1
           dtc --version
           mke2fs -V 2>&1 | head -1
+          mksquashfs -version 2>&1 | head -1
           python3 --version
           test -x tools/afptool && test -x tools/rkImageMaker && \
             echo 'packer binaries present (local packing only)'

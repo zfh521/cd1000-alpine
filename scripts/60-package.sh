@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
-# Collect the flashable *sub-images* and a matching package-file.
-#
-# This is the final CI step. It deliberately does NOT run afptool/rkImageMaker:
-# the final update.img is packed by the user right before flashing, using the
-# binaries in tools/. See out/PACK.md (generated below) for the exact commands.
+# Collect the sub-images, generate parameter.txt + package-file and the
+# packing notes. 70-pack.sh runs afterwards and produces the flashable
+# update.img on the CI runner. The p4 userdata "grow" partition has no image
+# by design; initramfs creates it on first boot.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 load_manifest
@@ -17,6 +16,7 @@ mkdir -p "$IMG"
 BOOT_BYTES="$(to_bytes "$BOOT_SIZE")"
 ROOT_BYTES="$(to_bytes "$ROOTFS_SIZE")"
 ROOT_START=$(( 32768 + BOOT_BYTES / 512 ))
+DATA_START=$(( ROOT_START + ROOT_BYTES / 512 ))
 
 log "collecting sub-images into $PKG"
 for f in MiniLoaderAll.bin uboot.img boot.img rootfs.img; do
@@ -24,7 +24,7 @@ for f in MiniLoaderAll.bin uboot.img boot.img rootfs.img; do
     cp "$OUT_DIR/$f" "$IMG/$f"
 done
 
-log "generating parameter.txt (mtdparts matches $BOOT_SIZE + $ROOTFS_SIZE)"
+log "generating parameter.txt (mtdparts matches $BOOT_SIZE + $ROOTFS_SIZE + userdata:grow)"
 python3 - "$IMG/parameter.txt" "$BOOT_BYTES" "$ROOT_BYTES" <<'PY'
 import sys
 
@@ -35,13 +35,18 @@ BOOT_START = 0x8000                               # LBA 32768
 boot_sectors = boot // SECTOR
 root_start = BOOT_START + boot_sectors
 root_sectors = root // SECTOR
+data_start = root_start + root_sectors
+# Rockchip's `grow` marker: the flashing tool sizes this last partition to the
+# end of the eMMC. No image is packed for it - initramfs formats it on first boot.
 mtdparts = (
     "0x%08x@0x%08x(uboot),"
     "0x%08x@0x%08x(boot),"
-    "0x%08x@0x%08x(rootfs)"
+    "0x%08x@0x%08x(rootfs),"
+    "-@0x%08x(userdata:grow)"
 ) % (UBOOT_SECTORS, UBOOT_START,
      boot_sectors, BOOT_START,
-     root_sectors, root_start)
+     root_sectors, root_start,
+     data_start)
 
 text = """FIRMWARE_VER: 1.0
 MACHINE_MODEL: RK3528
@@ -101,11 +106,21 @@ cd out/package
 
 ## Layout (generated, do not edit by hand)
 
-| item | LBA | size |
-|---|---|---|
-| uboot (p1) | 0x4000 (16384) | 4M |
-| boot (p2) | 0x8000 (32768) | $BOOT_SIZE |
-| rootfs (p3) | $ROOT_START | $ROOTFS_SIZE |
+| item | LBA | size | filesystem |
+|---|---|---|---|
+| uboot (p1) | 0x4000 (16384) | 4M | raw FIT |
+| boot (p2) | 0x8000 (32768) | $BOOT_SIZE | ext4 |
+| rootfs (p3) | $ROOT_START | $ROOTFS_SIZE (partition) | squashfs, read-only |
+| userdata (p4) | $DATA_START | grow to end of eMMC | ext4, created on first boot |
+
+\`rootfs.img\` is a squashfs image and is only as large as its compressed
+content; ROOTFS_SIZE sizes the GPT partition, not the image.
+
+\`userdata\` has no image in \`Image/\` (\`grow\` partitions are sized by the
+flashing tool). On first boot the initramfs formats it as ext4 and uses it as
+the overlayfs upperdir: \`apk add\` writes and all config changes land there and
+survive a reboot, while p3 stays pristine. Re-flashing only p3 keeps installed
+packages and configuration.
 
 \`Image/parameter.txt\` was generated from the same BOOT_SIZE/ROOTFS_SIZE as
 the images, so the mtdparts sizes always match.
