@@ -18,15 +18,17 @@ mkdir -p "$RF" "$IRD/bin" "$BOOT/extlinux" "$OUT_DIR"
 # The minirootfs is the real, unmodified base system with a complete /etc/init.d.
 MINIROOTFS="alpine-minirootfs-${ALPINE_VERSION}-${ALPINE_ARCH}.tar.gz"
 MINIROOTFS_URL="https://dl-cdn.alpinelinux.org/alpine/v${ALPINE_BRANCH}/releases/${ALPINE_ARCH}/${MINIROOTFS}"
-SUMS_URL="https://dl-cdn.alpinelinux.org/alpine/v${ALPINE_BRANCH}/releases/${ALPINE_ARCH}/SHA256SUMS"
+# Alpine 3.24 does not publish a directory-level SHA256SUMS: each release file
+# has its own `<filename>.sha256` sibling ("<hex>  <filename>").
+SUMS_URL="${MINIROOTFS_URL}.sha256"
 TARBALL="$WORK_DIR/$MINIROOTFS"
 
 log "downloading official Alpine minirootfs ($ALPINE_VERSION $ALPINE_ARCH)"
 if [ ! -f "$TARBALL" ]; then
     curl -fsSL "$MINIROOTFS_URL" -o "$TARBALL"
 fi
-EXPECT="$(curl -fsSL "$SUMS_URL" | grep -F "  $MINIROOTFS" | awk 'NR==1 {print $1}')"
-[ -n "$EXPECT" ] || die "no SHA256 entry for $MINIROOTFS in upstream SHA256SUMS"
+EXPECT="$(curl -fsSL "$SUMS_URL" | awk 'NR==1 {print $1}')"
+[ -n "$EXPECT" ] || die "no SHA256 in $SUMS_URL"
 ACTUAL="$(sha256sum "$TARBALL" | awk '{print $1}')"
 [ "$ACTUAL" = "$EXPECT" ] || die "minirootfs checksum mismatch: expected $EXPECT, got $ACTUAL"
 
