@@ -3,17 +3,33 @@
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 load_manifest
-for t in docker cpio gzip openssl mke2fs sha256sum tar; do need "$t"; done
+for t in curl docker cpio gzip openssl mke2fs sha256sum tar; do need "$t"; done
 
 RF="$WORK_DIR/rootfs"
 IRD="$WORK_DIR/initramfs"
 BOOT="$WORK_DIR/boot"
 mkdir -p "$RF" "$IRD/bin" "$BOOT/extlinux" "$OUT_DIR"
 
-log "Alpine $ALPINE_VERSION aarch64 base rootfs"
-CID="$(docker create --platform linux/arm64 "alpine:$ALPINE_BRANCH")"
-docker export "$CID" | maybe_sudo tar -xf - -C "$RF"
-docker rm -f "$CID" >/dev/null
+# Use the official minirootfs tarball, NOT the `alpine:X.Y` container image.
+# The container image is container-optimised: /etc/init.d is removed entirely,
+# which breaks OpenRC (`Service 'hwdrivers' needs non existent service 'dev'`).
+# The minirootfs is the real, unmodified base system with a complete /etc/init.d.
+MINIROOTFS="alpine-minirootfs-${ALPINE_VERSION}-${ALPINE_ARCH}.tar.gz"
+MINIROOTFS_URL="https://dl-cdn.alpinelinux.org/alpine/v${ALPINE_BRANCH}/releases/${ALPINE_ARCH}/${MINIROOTFS}"
+SUMS_URL="https://dl-cdn.alpinelinux.org/alpine/v${ALPINE_BRANCH}/releases/${ALPINE_ARCH}/SHA256SUMS"
+TARBALL="$WORK_DIR/$MINIROOTFS"
+
+log "downloading official Alpine minirootfs ($ALPINE_VERSION $ALPINE_ARCH)"
+if [ ! -f "$TARBALL" ]; then
+    curl -fsSL "$MINIROOTFS_URL" -o "$TARBALL"
+fi
+EXPECT="$(curl -fsSL "$SUMS_URL" | grep -F "  $MINIROOTFS" | awk 'NR==1 {print $1}')"
+[ -n "$EXPECT" ] || die "no SHA256 entry for $MINIROOTFS in upstream SHA256SUMS"
+ACTUAL="$(sha256sum "$TARBALL" | awk '{print $1}')"
+[ "$ACTUAL" = "$EXPECT" ] || die "minirootfs checksum mismatch: expected $EXPECT, got $ACTUAL"
+
+log "unpacking minirootfs into rootfs staging"
+maybe_sudo tar -xzf "$TARBALL" -C "$RF"
 
 log "installing packages from rootfs/apk-world.txt"
 PKGS="$(tr '\n' ' ' < "$ROOT/rootfs/apk-world.txt")"
@@ -21,7 +37,7 @@ docker run --rm --platform linux/arm64 -v "$RF:/rootfs" "alpine:$ALPINE_BRANCH" 
     sh -c "apk add --root /rootfs --arch $ALPINE_ARCH --no-cache --initdb $PKGS"
 
 log "applying rootfs overlay and root password"
-# The base rootfs files are root-owned (docker export, extracted with sudo),
+# The base rootfs files are root-owned (minirootfs tar extracted with sudo),
 # so every write into it must run as root too.
 maybe_sudo cp -a "$ROOT/rootfs/overlay/." "$RF/"
 maybe_sudo mkdir -p "$RF/etc/ssh/sshd_config.d"
