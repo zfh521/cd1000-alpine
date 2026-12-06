@@ -22,7 +22,7 @@
 	compatible = "rockchip,rk3528-cd1000", "rockchip,rk3528-evb3-lp4x-v10", "rockchip,rk3528";
 
 	chosen {
-		bootargs = "console=ttyS0,1500000 console=tty0 earlycon=uart8250,mmio32,0xff9f0000 root=/dev/mmcblk0p2 rw rootwait rootfstype=ext4 init=/sbin/init drm_kms_helper.fbdev_emulation=1 firmware_class.path=/lib/firmware loglevel=7 panic=10";
+		bootargs = "console=ttyS0,1500000 console=tty0 earlycon=uart8250,mmio32,0xff9f0000 root=/dev/mmcblk0p3 rw rootwait rootfstype=ext4 init=/sbin/init drm_kms_helper.fbdev_emulation=1 firmware_class.path=/lib/firmware loglevel=7 panic=10";
 	};
 
 	reserved-memory {

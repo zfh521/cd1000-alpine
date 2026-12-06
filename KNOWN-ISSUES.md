@@ -88,7 +88,8 @@ KCFLAGS=-Wno-error HOSTCFLAGS=-Wno-error \
 ## 5. 其他
 
 - HDMI 控制台：内核 fbcon 正常，登录终端靠 `rootfs/overlay/etc/inittab` 的 `tty1::respawn:/sbin/getty 38400 tty1`（`console=tty0` 在 bootargs 中）。
-- root 分区设备号：extlinux 写 `root=/dev/mmcblk0p2`，但设备实际可能枚举为 `mmcblk2`；`initramfs/init` 会自动探测 `mmcblk0/1/2` 的 p2，不依赖固定编号。
+- root 分区设备号：GPT 分区为 p1=uboot / p2=boot / p3=rootfs（真机 `part list mmc 0` 已确认）。`sysboot mmc 0:2` 从 p2 读 extlinux，内核 `root=/dev/mmcblk0p3`；设备可能枚举为 `mmcblk2`，`initramfs/init` 会按 p3→p2→p1 顺序探测 `mmcblk0/1/2`，不依赖固定编号。
+- 第 7 次刷机失败（真机验证）：`sysboot mmc 0:1 ...` 报 `Failed to mount ext2 filesystem`——p1 是 uboot 的 raw FIT 镜像，不是 ext4。修正为 `mmc 0:2`（boot），并同步 `root=`、DTS bootargs、initramfs 探测列表、文档分区图。此前 `Failed to load DTB, ret=-19` / `Failed to get kernel dtb, ret=-22` 是 U-Boot 找不到 kernel-dtb 分区的无害告警，sysboot 从 extlinux.conf 的 `FDT /rk3528-cd1000-linux.dtb` 自行加载。
 - `rootfs/overlay/etc/fstab` 不再挂载独立 `/data` 分区（单系统无此分区）。
 - `aic8800_*`（WiFi）模块在 6.12.69 模块树中可能不存在，`/etc/modules` 里保留为注释，避免启动报错。
 

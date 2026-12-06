@@ -103,9 +103,9 @@ cd out/package
 
 | item | LBA | size |
 |---|---|---|
-| uboot | 0x4000 (16384) | 4M |
-| boot (p1) | 0x8000 (32768) | $BOOT_SIZE |
-| rootfs (p2) | $ROOT_START | $ROOTFS_SIZE |
+| uboot (p1) | 0x4000 (16384) | 4M |
+| boot (p2) | 0x8000 (32768) | $BOOT_SIZE |
+| rootfs (p3) | $ROOT_START | $ROOTFS_SIZE |
 
 \`Image/parameter.txt\` was generated from the same BOOT_SIZE/ROOTFS_SIZE as
 the images, so the mtdparts sizes always match.

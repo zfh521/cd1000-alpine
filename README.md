@@ -7,7 +7,7 @@
 | 项目 | 旧双系统固件 | 本仓库 |
 |---|---|---|
 | 分区 | 22 个（含 system/vendor/oem/userdata/…） | 2 个：`boot`(ext4) + `rootfs`(ext4) |
-| 启动触发 | p19 `alpine_flag` 里放 `/f` → sysboot p20 `aboot` | U-Boot 直接 `sysboot mmc 0:1 ... /extlinux/extlinux.conf` |
+| 启动触发 | p19 `alpine_flag` 里放 `/f` → sysboot p20 `aboot` | U-Boot 直接 `sysboot mmc 0:2 ... /extlinux/extlinux.conf` |
 | U-Boot env | `bootcmd_dhcp` → `boot_android mmc 0` 兜底 | 无 `boot_android`、无 flag 判断 |
 | 根文件系统 | 含 `switch-to-*-linux`、`lib/modules/4.19.232`、独立 `/data` 分区 | 只含 Alpine 3.24 + 6.12.69 模块 |
 | 打包 | `afptool` + `rkImageMaker`（构建机上本地封包） | CI **直接封好 `update.img`**（`tools/` 里的同一套工具在 runner 上运行），下载即刷 |
@@ -16,13 +16,13 @@
 
 ```
 LBA 64        MiniLoaderAll.bin  (TPL+SPL，来自 rkbin)
-LBA 16384     uboot.img          (U-Boot proper，FIT with trust)
-LBA 32768     GPT p1  boot      256M  ext4  /Image /rk3528-cd1000-linux.dtb
+LBA 16384     GPT p1  uboot     4M    FIT   uboot.img
+LBA 32768     GPT p2  boot      256M  ext4  /Image /rk3528-cd1000-linux.dtb
                                       /initramfs /extlinux/extlinux.conf
-GPT p2        rootfs            1.5G  ext4  Alpine 3.24 (默认，可覆盖)
+GPT p3        rootfs            1.5G  ext4  Alpine 3.24 (默认，可覆盖)
 ```
 
-`boot` 与 `rootfs` 的起始扇区与 `configs/parameter-single.txt` 一致；U-Boot 的 `bootcmd` 用 sysboot 从 p1 读 extlinux 配置，initramfs 挂载 p2 后 `switch_root`。
+`boot` 与 `rootfs` 的起始扇区与 `configs/parameter-single.txt` 一致；GPT 分区号为 p1=uboot / p2=boot / p3=rootfs。U-Boot 的 `bootcmd` 用 `sysboot mmc 0:2` 从 p2 读 extlinux 配置，内核 `root=/dev/mmcblk0p3`，initramfs 挂载 p3 后 `switch_root`。
 
 ## 目录
 

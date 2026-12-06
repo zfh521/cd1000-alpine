@@ -28,8 +28,10 @@ if [ -n "$ROOT_DEV" ] && [ "$ROOT_DEV" != "/dev/root" ]; then
 fi
 
 # The eMMC may enumerate as mmcblk0 or mmcblk2 across kernels/bootloaders.
-# Probe the single-system partition (p2) on any of them.
-for d in /dev/mmcblk0p2 /dev/mmcblk1p2 /dev/mmcblk2p2 \
+# GPT layout: p1=uboot, p2=boot, p3=rootfs. Probe p3 first on any of them,
+# then fall back to p2/p1 (older/alternate layouts).
+for d in /dev/mmcblk0p3 /dev/mmcblk1p3 /dev/mmcblk2p3 \
+         /dev/mmcblk0p2 /dev/mmcblk1p2 /dev/mmcblk2p2 \
          /dev/mmcblk0p1 /dev/mmcblk1p1 /dev/mmcblk2p1; do
 	if try_mount "$d"; then
 		exec $BB switch_root /root /sbin/init
