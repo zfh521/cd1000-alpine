@@ -99,5 +99,13 @@ $BB mkdir -p /root/dev
 $BB mount -t devtmpfs devtmpfs /root/dev 2>/dev/null \
 	|| $BB mount --move /dev /root/dev 2>/dev/null
 
+# devpts is NOT created by the kernel: the trimmed minirootfs has no working
+# openrc devfs service, so without this sshd accepts the password but fails
+# with "PTY allocation request failed on channel 0" (/dev/pts missing).
+# Mount it here so it exists before sshd/getty start. mode=620 matches Alpine.
+$BB mkdir -p /root/dev/pts /root/dev/shm
+$BB mount -t devpts devpts -o gid=5,mode=620 /root/dev/pts 2>/dev/null
+$BB mount -t tmpfs tmpfs /root/dev/shm 2>/dev/null
+
 echo "INITRAMFS: lower=$LOWER upper=$DATA -> switch_root"
 exec $BB switch_root /root /sbin/init
