@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Cheap CI preflight — no network, no toolchain, no containers.
 #
-# 1) bash -n on every script;
+# 1) bash -n on every script, and require the executable bit (build.sh invokes
+#    each step directly; a 100644 script fails with exit code 126 in CI);
 # 2) reject `local` statements that reference a variable declared in the SAME
 #    statement. Under `set -u` all expansions happen before any assignment,
 #    so `local name="$1" dest="$X/$name"` aborts with "name: unbound variable".
@@ -11,6 +12,10 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 rc=0
 for f in "$ROOT"/scripts/*.sh "$ROOT"/sources/*.sh; do
+    if [ ! -x "$f" ]; then
+        printf 'not executable: %s (chmod +x before committing)\n' "$f" >&2
+        rc=1
+    fi
     if ! bash -n "$f"; then
         printf 'syntax error: %s\n' "$f" >&2
         rc=1
