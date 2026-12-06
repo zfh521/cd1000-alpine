@@ -82,6 +82,7 @@ KCFLAGS=-Wno-error HOSTCFLAGS=-Wno-error \
 - 第 9 次失败：`=== downloading official Alpine minirootfs (3.24.4 aarch64) ===` 后 `curl: (22) ... 404`。根因：minirootfs 的 tar.gz 是 200，但 Alpine 3.24 的 releases 目录**没有目录级 `SHA256SUMS`**，校验文件是每个文件旁的 `<filename>.sha256`。处理：`SUMS_URL="${MINIROOTFS_URL}.sha256"`，取首字段作期望值（提交 `a643004`）。
 - 第 10 次失败：`BUILD_UBOOT=false BUILD_KERNEL=true` 时 `ERROR: cached MiniLoaderAll.bin missing (cache miss?)`。根因：前 9 次 CI 均在 Build 步骤失败，位于其后的 `Cache U-Boot artifacts` 从未执行，缓存从未建立。处理：`scripts/build.sh` 改为缓存不完整时自动回退重编，并把实际构建标志写进 `$GITHUB_ENV`；workflow 的 `cache/save` 步骤按实际标志执行，保证新产物入缓存。
 - 第 11 次失败：minirootfs 下载处再次 `curl: (22) ... 404`。本地核验 tar.gz 与其 `.sha256` 两个 URL 均为 200，判断为 CDN 偶发 404 或该次运行用了修复前的脚本。处理：`ALPINE_MINIROOTFS_SHA256` 固定到 `sources/manifest.env`（4b14c18f…），校验不再依赖在线 `.sha256`（在线文件仅作兜底）；两次 curl 都加 `--retry 3 --retry-all-errors` 并在失败时打印完整 URL。
+- 流程优化：minirootfs 下载/校验抽成 `scripts/05-fetch-rootfs.sh`（幂等），workflow 在 Preflight 后、编译前作为独立步骤 `Fetch Alpine minirootfs (early)` 调用；`build.sh` 也在源码拉取前调用，`40-rootfs.sh` 只负责解压。这样 minirootfs 的 URL 404 / 校验失败会在十几分钟的内核编译之前立即暴露。
 - 升级 Alpine 3.24.4 → **3.25.0（latest-stable）**：`ALPINE_BRANCH/VERSION/SHA256` 同步改为 3.25/3.25.0/`d5b86450…`；`rootfs/overlay/etc/apk/repositories` 的 main/community 从 v3.24 改 v3.25（否则运行期 `apk add` 会用旧仓库、与新 base 混版）。`apk-world.txt` 的 16 个包已逐个核对 3.25 aarch64 APKINDEX 全部存在。注：minirootfs 本身不含 `/etc/init.d`（与 3.24 一样），由 `apk add openrc` 生成。**待本轮 CI 与真机验证**。
 
 **未验证 / 本轮风险点**

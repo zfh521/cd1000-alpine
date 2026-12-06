@@ -39,7 +39,8 @@ configs/                    kernel .config、U-Boot defconfig、parameter/packag
 initramfs/init              initramfs /init（从 cmdline 取 root= 并带 fallback 探测）
 boot/extlinux.conf          sysboot 配置
 rootfs/overlay/             叠加到 Alpine base 的配置（inittab/tty1/ttyS0/sshd/网络…）
-scripts/                    构建流水线（00→40 + 60 + 70，由 build.sh 编排）
+scripts/                    构建流水线（05 → 00→40 + 60 + 70，由 build.sh 编排）
+                            05-fetch-rootfs.sh 前置下载并校验 minirootfs（幂等，CI 单独一步 fail-fast）
                             selfcheck.sh 是 CI 预检（bash -n + nounset 反模式 + 可执行位）
 scripts/50-assemble.sh      可选：离线生成 GPT 整盘镜像（不在默认流水线）
 scripts/mkgpt.py            纯标准库 GPT 读写器（供 50-assemble.sh 用，零系统依赖）
@@ -91,8 +92,8 @@ Ubuntu runner 上：
 
 1. 安装交叉工具链、dtc、e2fsprogs、squashfs-tools、qemu-user-static、zstd 等（**不需要 `gptfdisk`**）；
 2. `docker/setup-qemu-action` 注册 arm64 binfmt；
-3. `./scripts/build.sh --ci`：按勾选结果复用/编译 U-Boot 与内核，构建 Alpine rootfs（官方 minirootfs）与 initramfs、生成分区镜像；`60-package.sh` 收拢成 `out/package/` 分包 + `package-file` + 动态生成的 `parameter.txt`；
-4. `70-pack.sh` 调用 `tools/` 里的 `afptool` + `rkImageMaker` **直接封出 `out/update.img`**；
+3. `05-fetch-rootfs.sh` 作为**独立早期步骤**下载并校验 minirootfs——URL 404 / 校验失败立即报错，不用等内核编译；下载的 tarball 留在 `out/work/` 供后续复用；
+4. `./scripts/build.sh --ci`：按勾选结果复用/编译 U-Boot 与内核，构建 Alpine rootfs 与 initramfs、生成分区镜像；`60-package.sh` 收拢成 `out/package/` 分包 + `package-file` + 动态生成的 `parameter.txt`；`70-pack.sh` 调用 `tools/` 里的 `afptool` + `rkImageMaker` **直接封出 `out/update.img`**；
 5. 上传两个 Artifact：`cd1000-alpine-<sha>-update-img`（可刷 `update.img`，单独下载）和 `cd1000-alpine-<sha>`（稀疏分包压缩的 `cd1000-alpine.tar.zst` + 说明文件）。
 
 CI 不依赖设备、不依赖任何私有镜像或私有打包服务；全部构建输入都是公开仓库 + 本仓库文件。`tools/` 的两个静态二进制随仓库分发，由 `70-pack.sh` 在 x86-64 runner 上直接调用。

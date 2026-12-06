@@ -75,6 +75,11 @@ jobs:
       - name: Preflight (shell syntax + nounset traps)
         run: ./scripts/selfcheck.sh
 
+      # Fail fast: verify the minirootfs URL + checksum before spending 15 min
+      # compiling kernel/U-Boot. The downloaded tarball is reused by build.sh.
+      - name: Fetch Alpine minirootfs (early)
+        run: ./scripts/05-fetch-rootfs.sh
+
       - name: Restore U-Boot artifacts from cache
         if: ${{ !inputs.build_uboot }}
         uses: actions/cache/restore@v4
