@@ -79,7 +79,8 @@ KCFLAGS=-Wno-error HOSTCFLAGS=-Wno-error \
 - 第 7 次刷机（真机）：镜像已引导进 OpenRC，但 getty 刷屏 `can't open /dev/ttyS0` / `/dev/tty1` 与 `Service 'hwdrivers' needs non existent service 'dev'`。根因是 base rootfs 用 `docker export alpine:3.24`，容器镜像删掉了整个 `/etc/init.d`。处理：`40-rootfs.sh` 改为下载官方 aarch64 minirootfs 并校验上游 SHA256（提交 `58c7f5e`）。
 - 分区号真机确认：`part list mmc 0` 显示 p1=uboot / p2=boot / p3=rootfs，原 `sysboot mmc 0:1` 读到 uboot raw FIT 导致 `Failed to mount ext2 filesystem`，已改 `mmc 0:2`；`root=` 与 DTS bootargs 同步改 p3。
 - 第 8 次改造：只读 rootfs + overlayfs——p2 缩到 64M、p3 改 squashfs 256M、新增 p4 `userdata:grow`；`initramfs/init` 改为 squashfs lower + ext4 upper/work 的 overlay 挂载；内核打开 `CONFIG_OVERLAY_FS=y`。
-- 第 9 次失败：`=== downloading official Alpine minirootfs (3.24.4 aarch64) ===` 后 `curl: (22) ... 404`。根因：minirootfs 的 tar.gz 是 200，但 Alpine 3.24 的 releases 目录**没有目录级 `SHA256SUMS`**，校验文件是每个文件旁的 `<filename>.sha256`。处理：`SUMS_URL="${MINIROOTFS_URL}.sha256"`，取首字段作期望值（提交 `a643004`）。**待本轮 CI 与真机验证**。
+- 第 9 次失败：`=== downloading official Alpine minirootfs (3.24.4 aarch64) ===` 后 `curl: (22) ... 404`。根因：minirootfs 的 tar.gz 是 200，但 Alpine 3.24 的 releases 目录**没有目录级 `SHA256SUMS`**，校验文件是每个文件旁的 `<filename>.sha256`。处理：`SUMS_URL="${MINIROOTFS_URL}.sha256"`，取首字段作期望值（提交 `a643004`）。
+- 第 10 次失败：`BUILD_UBOOT=false BUILD_KERNEL=true` 时 `ERROR: cached MiniLoaderAll.bin missing (cache miss?)`。根因：前 9 次 CI 均在 Build 步骤失败，位于其后的 `Cache U-Boot artifacts` 从未执行，缓存从未建立。处理：`scripts/build.sh` 改为缓存不完整时自动回退重编，并把实际构建标志写进 `$GITHUB_ENV`；workflow 的 `cache/save` 步骤按实际标志执行，保证新产物入缓存。**待本轮 CI 与真机验证**。
 
 **未验证 / 本轮风险点**
 

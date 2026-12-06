@@ -8,12 +8,12 @@ on:
         required: false
         default: '256M'
       build_kernel:
-        description: 'Rebuild kernel (Image, DTB, modules). Uncheck to reuse cached artifacts.'
+        description: 'Rebuild kernel (Image, DTB, modules). Uncheck to reuse cache; auto-rebuild if cache is empty.'
         type: boolean
         required: false
         default: true
       build_uboot:
-        description: 'Rebuild U-Boot (loader + uboot.img). Uncheck to reuse cached artifacts.'
+        description: 'Rebuild U-Boot (loader + uboot.img). Uncheck to reuse cache; auto-rebuild if cache is empty.'
         type: boolean
         required: false
         default: true
@@ -101,7 +101,7 @@ jobs:
         run: ./scripts/build.sh --ci
 
       - name: Cache U-Boot artifacts
-        if: ${{ inputs.build_uboot }}
+        if: ${{ env.ACTUAL_BUILD_UBOOT == 'true' }}
         uses: actions/cache/save@v4
         with:
           path: |
@@ -110,7 +110,7 @@ jobs:
           key: cd1000-uboot-${{ env.UB_HASH }}-${{ github.run_id }}
 
       - name: Cache kernel artifacts
-        if: ${{ inputs.build_kernel }}
+        if: ${{ env.ACTUAL_BUILD_KERNEL == 'true' }}
         uses: actions/cache/save@v4
         with:
           path: |

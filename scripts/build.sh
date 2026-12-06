@@ -20,13 +20,48 @@ want_build() {
     esac
 }
 
+uboot_cache_complete() {
+    [ -f "$OUT_DIR/MiniLoaderAll.bin" ] && [ -f "$OUT_DIR/uboot.img" ]
+}
+
+kernel_cache_complete() {
+    [ -f "$OUT_DIR/Image" ] || return 1
+    [ -f "$OUT_DIR/rk3528-cd1000-linux.dtb" ] || return 1
+    [ -f "$OUT_DIR/kernel-release.txt" ] || return 1
+    local krel
+    krel="$(cat "$OUT_DIR/kernel-release.txt")"
+    [ -d "$WORK_DIR/rootfs/lib/modules/$krel" ]
+}
+
 MODE="${1:---ci}"
 log "CD1000 standalone Alpine build ($MODE)"
 mkdir -p "$OUT_DIR" "$WORK_DIR"
 
 BUILD_UBOOT="${BUILD_UBOOT:-1}"
 BUILD_KERNEL="${BUILD_KERNEL:-1}"
+
+# "Reuse cache" is a preference, not a hard requirement. On a first run (or
+# after a run that failed before the cache-save step) the cache is empty; fall
+# back to a real build instead of aborting with a confusing cache-miss error.
+if ! want_build "$BUILD_UBOOT" && ! uboot_cache_complete; then
+    log "U-Boot cache miss -> rebuilding U-Boot"
+    BUILD_UBOOT=1
+fi
+if ! want_build "$BUILD_KERNEL" && ! kernel_cache_complete; then
+    log "kernel cache miss -> rebuilding kernel"
+    BUILD_KERNEL=1
+fi
 log "BUILD_UBOOT=$BUILD_UBOOT  BUILD_KERNEL=$BUILD_KERNEL"
+
+# Tell the workflow which artifacts are actually fresh, so cache/save uploads
+# exactly those and does not leave an empty cache behind for the next run.
+if [ -n "${GITHUB_ENV:-}" ]; then
+    flag() { if want_build "$1"; then printf 'true\n'; else printf 'false\n'; fi; }
+    {
+        printf 'ACTUAL_BUILD_UBOOT=%s\n' "$(flag "$BUILD_UBOOT")"
+        printf 'ACTUAL_BUILD_KERNEL=%s\n' "$(flag "$BUILD_KERNEL")"
+    } >> "$GITHUB_ENV"
+fi
 
 # Source fetch + patches are only needed when at least one tree is compiled;
 # when both are reused from cache we go straight to rootfs/packaging.
