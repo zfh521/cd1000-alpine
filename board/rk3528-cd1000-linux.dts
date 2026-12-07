@@ -23,10 +23,12 @@
 
 	chosen {
 		/*
-		 * clk_ignore_unused / pd_ignore_unused: sdhci-dwcmshc ffbf0000.mmc
-		 * fails to set its PD rpm always-on (-ENODEV, "SoC may hang later"),
-		 * so late "Disabling unused clocks/power domains" can suspend the
-		 * eMMC controller under load -> mmc0 cmd timeout -> blk_mq hung task.
+		 * clk_ignore_unused / pd_ignore_unused: belt-and-braces against the
+		 * late "Disabling unused clocks/power domains" pass touching the
+		 * eMMC controller.  The real fix is in kernel patch 0003, which
+		 * stops sdhci-dwcmshc from runtime-autosuspending the controller on
+		 * SoCs (like RK3528) that have no eMMC power domain — see
+		 * KNOWN-ISSUES.md "eMMC 运行 30 分钟后 hung task panic".
 		 */
 		bootargs = "console=ttyS0,1500000 console=tty0 earlycon=uart8250,mmio32,0xff9f0000 root=/dev/mmcblk0p3 ro rootwait rootfstype=squashfs init=/sbin/init drm_kms_helper.fbdev_emulation=1 firmware_class.path=/lib/firmware loglevel=7 panic=10 clk_ignore_unused pd_ignore_unused";
 	};

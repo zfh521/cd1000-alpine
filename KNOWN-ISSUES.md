@@ -99,7 +99,40 @@ KCFLAGS=-Wno-error HOSTCFLAGS=-Wno-error \
 
 重跑后请以 Artifact 是否产出为准；若失败，优先看 `Toolchain sanity` 输出与第 2 节（U-Boot 工具链）。
 
-## 5. 其他
+## 5. eMMC 运行约 30 分钟后 hung task panic（已定位，补丁修复待真机验证）
+
+**现象**：系统稳定运行约 33 分钟（panic 现场 uptime 2179s）后 `mmc0: Timeout waiting for hardware interrupt`，紧接着
+
+```
+kworker/2:0H blocked for more than 120 seconds
+Workqueue: kblockd blk_mq_timeout_work
+  __synchronize_srcu -> synchronize_srcu -> wait_for_completion
+Kernel panic - not syncing: hung_task: blocked tasks
+```
+
+SDHCI 寄存器转储里 `Int stat` 的 Command Complete / Data End 已置位，硬件其实完成了命令，但 `completion` 无人收——是软件侧死锁，不是 eMMC 卡或硬件超时。panic 时温度 50°C、DDR training 正常，排除过热和 DDR 时序。
+
+**根因调查（逐层排除）**：
+
+1. 启动日志的关键行：
+
+   ```
+   sdhci-dwcmshc ffbf0000.mmc: failed to set PD rpm always on, SoC may hang later: -ENODEV
+   ```
+
+   6.12 驱动 `dwcmshc_probe()` 调用 `dev_pm_genpd_rpm_always_on(dev, true)`，返回 `-ENODEV` 表示**设备不属于任何 genpd**。
+
+2. 真机核对：`/proc/device-tree/ffbf0000.mmc/power-domains` 不存在；`pm_genpd_summary` 只有 GPU/RKVDEC/RKVENC/VO/VPU 五个域。**RK3528 的 power-controller 里根本没有 eMMC 域**，原厂 Android DTB 的 eMMC 节点同样没有 `power-domains` 属性。所以"给 mmc 节点补 power-domains phandle"这条路不存在——没有可引用的 PD。
+
+3. 对比 6.1 与 6.12 驱动：6.1 用 `if (dev->pm_domain) genpd->flags |= GENPD_FLAG_RPM_ALWAYS_ON` 直接改 genpd 标志；6.12 换成 `dev_pm_genpd_rpm_always_on()`，无 PD 时失败，但**随后无条件启用了 50ms runtime autosuspend**（`pm_runtime_set_autosuspend_delay(50)` + `pm_runtime_use_autosuspend` + `pm_runtime_put_autosuspend`）。eMMC 控制器一旦被 runtime suspend，长时间负载下时钟/状态恢复失败 → mmc0 命令超时 → block 层 `blk_mq_timeout_work` → `synchronize_srcu` 等一个永不完成的 grace period → kworker D 状态 120s → hung task panic。30 分钟后才发作符合 idle 后首次 suspend 的时间尺度。
+
+**修复**：内核补丁 `patches/kernel/0003-dwcmshc-no-autosuspend-without-pd.patch`。当 `dev_pm_genpd_rpm_always_on()` 返回 `-ENODEV`（无 PM domain）时，改用 `pm_runtime_forbid(dev)` + `pm_runtime_put_noidle(dev)` 让 eMMC 控制器保持 runtime-active（配平 probe 开头的 `pm_runtime_get_noresume`），不再 autosuspend；有真实 PD 的平台保持原行为。已在 pinned commit 上验证补丁可正向应用/反向回退。
+
+bootargs 里的 `clk_ignore_unused pd_ignore_unused` 保留为额外保险，但 `pd_ignore_unused` 对无 PD 的 eMMC 无效——真正修复靠 0003 补丁。
+
+**待真机验证**：重新构建刷机后跑 **> 35 分钟**长稳（上次 2179s≈36.3min 崩），确认不再出现 mmc0 超时 + hung task panic。若通过，可考虑移除 `pd_ignore_unused` 以减少启动噪音。
+
+## 6. 其他
 
 - HDMI 控制台：内核 fbcon 正常，登录终端靠 `rootfs/overlay/etc/inittab` 的 `tty1::respawn:/sbin/getty 38400 tty1`（`console=tty0` 在 bootargs 中）。
 - root 分区设备号：GPT 分区为 p1=uboot / p2=boot / p3=rootfs / p4=userdata（真机 `part list mmc 0` 已确认前三个）。`sysboot mmc 0:2` 从 p2 读 extlinux，内核 `root=/dev/mmcblk0p3`（ro squashfs）；设备可能枚举为 `mmcblk2`，`initramfs/init` 会先按 cmdline 的 `root=` 探测 squashfs，再扫描 `mmcblk0/1/2` 的 p3/p2，userdata 从同一磁盘的 p4 推导并回退扫描，不依赖固定编号。
@@ -107,7 +140,7 @@ KCFLAGS=-Wno-error HOSTCFLAGS=-Wno-error \
 - `rootfs/overlay/etc/fstab` 不挂载 userdata：它由 initramfs 挂成 overlayfs 的 upperdir，以 `/` 的形式呈现，不对应 fstab 里的独立挂载点。
 - `aic8800_*`（WiFi）模块在 6.12.69 模块树中可能不存在，`/etc/modules` 里保留为注释，避免启动报错。
 
-## 6. tools/ 私有二进制与分发授权
+## 7. tools/ 私有二进制与分发授权
 
 `tools/afptool`、`tools/rkImageMaker` 来自 Rockchip SocToolKit v2.54，是 x86-64 静态链接的私有二进制（各约 1.9 MB），与双系统固件 `build_firmware.sh` 使用的原件一致。**CI 通过 `70-pack.sh` 直接调用它们封 `update.img`**。
 
