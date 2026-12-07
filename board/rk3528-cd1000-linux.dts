@@ -124,6 +124,24 @@
 	status = "okay";
 };
 
+/*
+ * 3.5mm headphone jack (on-chip acodec).
+ *
+ * The EVB base enables the external analogue PA on gpio3_4, but on
+ * CD1000 the stock Android DTB drives PA-enable on gpio4_2 (active
+ * high).  With the EVB pin the card still registers (sai2 + acodec)
+ * and the DACs reach 100%, but the PA is never asserted on playback,
+ * so the 3.5mm jack stays silent.  Override with the board value from
+ * the stock DTB (pa-ctl-gpios = <&gpio4 2 GPIO_ACTIVE_HIGH>).
+ *
+ * NOTE: the stock DTB also has hp-ctl-gpios = <&gpio0 0>, but the
+ * 6.12 rk3528_codec.c driver only reads "pa-ctl" (devm_gpiod_get_optional),
+ * so hp-ctl has no effect here and is deliberately not added.
+ */
+&acodec {
+	pa-ctl-gpios = <&gpio4 RK_PA2 GPIO_ACTIVE_HIGH>;
+};
+
 /* Not present on this board; its default pinctrl also claims gpio4_0. */
 &spdif_8ch {
 	status = "disabled";
