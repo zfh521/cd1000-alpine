@@ -60,18 +60,26 @@ maybe_sudo cp -a "$MODULES_SAVE/." "$RF/lib/modules/"
 maybe_sudo rm -rf "$MODULES_SAVE"
 
 log "installing local apk cache from alpine-uboot tarball"
-maybe_sudo cp "$APK_DIR"/*.apk "$RF/var/cache/apk/"
-# Build an unsigned local repo index; apk add uses --allow-untrusted.
+# apk expands a local repository as <repo>/<arch>/APKINDEX.tar.gz, so keep the
+# apks in an aarch64/ subdir. --rewrite-arch is needed because some of the
+# bundled packages (e.g. bridge) are noarch and would otherwise be looked up
+# under /var/cache/apk/noarch/, which we do not ship.
+maybe_sudo mkdir -p "$RF/var/cache/apk/aarch64"
+maybe_sudo cp "$APK_DIR"/*.apk "$RF/var/cache/apk/aarch64/"
 maybe_sudo cp "$QEMU_STATIC" "$RF/usr/bin/qemu-aarch64-static"
 maybe_sudo chroot "$RF" /usr/bin/qemu-aarch64-static /bin/sh -c \
-    'cd /var/cache/apk && apk index -o APKINDEX.tar.gz *.apk'
+    'cd /var/cache/apk/aarch64 && apk index --rewrite-arch aarch64 -o APKINDEX.tar.gz *.apk'
 
 # The official minirootfs has NO /sbin/openrc and NO /etc/init.d, but its
 # inittab runs openrc. Install the minimum bootstrap from the local repo so
 # the first-boot service below can execute; everything else waits until boot.
+# --repositories-file /dev/null prevents apk from consulting the (network)
+# repositories in /etc/apk/repositories, which are unusable in an offline CI
+# chroot and were the cause of the first build failure.
 log "installing OpenRC bootstrap from local apk cache"
 maybe_sudo chroot "$RF" /usr/bin/qemu-aarch64-static /sbin/apk add \
-    --no-cache --allow-untrusted --repository /var/cache/apk openrc
+    --no-cache --allow-untrusted --repositories-file /dev/null \
+    --repository /var/cache/apk openrc
 maybe_sudo rm -f "$RF/usr/bin/qemu-aarch64-static"
 
 log "applying rootfs overlay and root password (packages install on first boot)"

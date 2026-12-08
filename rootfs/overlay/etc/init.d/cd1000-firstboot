@@ -11,15 +11,18 @@ start() {
     [ -e "$marker" ] && return 0
 
     local repo=/var/cache/apk
-    [ -f "$repo/APKINDEX.tar.gz" ] || {
-        eerror "missing $repo/APKINDEX.tar.gz"
+    [ -f "$repo/aarch64/APKINDEX.tar.gz" ] || {
+        eerror "missing $repo/aarch64/APKINDEX.tar.gz"
         return 1
     }
 
     einfo "installing bundled Alpine packages (first boot)"
     local pkgs
     pkgs="$(tr '\n' ' ' < /usr/share/cd1000/apk-world.txt)"
-    apk add --no-cache --allow-untrusted --repository "$repo" $pkgs || return 1
+    # Only the bundled local repo: /etc/apk/repositories points at the network
+    # and must not be consulted during first boot.
+    apk add --no-cache --allow-untrusted --repositories-file /dev/null \
+        --repository "$repo" $pkgs || return 1
 
     # apk may overwrite board config (inittab/network/sshd); restore ours.
     if [ -d /usr/share/cd1000/overlay ]; then
