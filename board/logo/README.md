@@ -79,6 +79,15 @@ sysboot mmc 0:2 any 0x8000000 /extlinux/extlinux.conf
 `logo_kernel.bmp` is kept for the SDK/resource-img path below.  `BOOT_SIZE`
 was raised to 128M to leave headroom for the splash.
 
+**The mkimage version matters.** Use `out/mkimage` — the one built from the
+pinned U-Boot tree and saved by `20-uboot.sh` (cached alongside `uboot.img`) —
+**never** the host's `u-boot-tools`. Device U-Boot 2017.09 locates the script
+body via a u32 size table terminated by `0xffffffff`; mkimage 2025.01 writes
+`0x00000000` instead. With a mismatched image `source` scans past the table
+into RAM and executes garbage (`Unknown command '<junk>'` + a flood of `=>`),
+which is exactly the failure seen on the first flashing. A correct payload
+starts `0000 04bf ffff ffff ...` at offset 0x40. See KNOWN-ISSUES.md.
+
 `CONFIG_CMD_EXT4=y`, `CONFIG_CMD_SOURCE=y`, `CONFIG_DRM_ROCKCHIP=y` and hush
 scripting (`if/then/fi`, already used by the vendor env) are all enabled in
 the pinned U-Boot, so no extra Kconfig changes are needed.

@@ -139,7 +139,9 @@ bootargs 里的 `clk_ignore_unused pd_ignore_unused` 保留为额外保险，但
 - 第 7 次刷机失败（真机验证）：`sysboot mmc 0:1 ...` 报 `Failed to mount ext2 filesystem`——p1 是 uboot 的 raw FIT 镜像，不是 ext4。修正为 `mmc 0:2`（boot），并同步 `root=`、DTS bootargs、initramfs 探测列表、文档分区图。此前 `Failed to load DTB, ret=-19` / `Failed to get kernel dtb, ret=-22` 是 U-Boot 找不到 kernel-dtb 分区的无害告警，sysboot 从 extlinux.conf 的 `FDT /rk3528-cd1000-linux.dtb` 自行加载。
 - `rootfs/overlay/etc/fstab` 不挂载 userdata：它由 initramfs 挂成 overlayfs 的 upperdir，以 `/` 的形式呈现，不对应 fstab 里的独立挂载点。
 - `aic8800_*`（WiFi）模块在 6.12.69 模块树中可能不存在，`/etc/modules` 里保留为注释，避免启动报错。
-- 开机 logo 走 **boot.scr**（不是 Android resource 分区，也不是 extlinux 指令）。`bootcmd` 先从 p2 `ext4load /boot.scr` 并 `source`；脚本 `ext4load /logo.bmp` 到 `0x0c000000` 后 `rockchip_show_bmp logo.bmp 0x0c000000`（地址参数是十六进制）再 `sysboot`。boot.scr 缺失时回退纯 sysboot，仍能启动只是无 logo。**待真机验证**：display 在 boot.scr 执行时是否已 probe（`CONFIG_DM_VIDEO=y`，重定位后 probe，正常应就绪）；若串口看到 `rockchip_show_bmp` 失败或无显示，优先查 display 时序与 `logo.bmp` 是否真在 p2。详见 `board/logo/README.md`。
+- 开机 logo 走 **boot.scr**（不是 Android resource 分区，也不是 extlinux 指令）。`bootcmd` 先从 p2 `ext4load /boot.scr` 并 `source`；脚本 `ext4load /logo.bmp` 到 `0x0c000000` 后 `rockchip_show_bmp logo.bmp 0x0c000000`（地址参数是十六进制）再 `sysboot`。boot.scr 缺失时回退纯 sysboot，仍能启动只是无 logo。
+- **首次真机实测踩坑（已修复）**：开机在 `## Executing script at 00c00000` 后刷屏 `Unknown command '<乱码>'` + 大量 `=>`，但内核仍能启动。根因**不是** boot.cmd 内容，而是 boot.scr 的 mkimage 版本：设备 U-Boot 2017.09 的 `source` 用长度表终止符 `0xffffffff` 定位脚本体，而宿主 `u-boot-tools` 的 mkimage 2025.01 写 `0x00000000`，导致 `source` 扫描 RAM 越界执行垃圾。修复：`20-uboot.sh` 把 U-Boot 树自带的 `tools/mkimage` 存成 `out/mkimage` 并随 U-Boot 一起缓存；`40-rootfs.sh` 用它（而非系统 mkimage）打包 boot.scr。正确的 boot.scr 在偏移 0x40 处是 `0000 04bf ffff ffff`。
+- **仍需真机确认**：换用配套 mkimage 后 logo 是否真正显示。若 `rockchip_show_bmp` 仍失败或无显示，优先查 display 在 boot.scr 执行时是否已 probe（`CONFIG_DM_VIDEO=y`，重定位后 probe，正常应就绪）与 `logo.bmp` 是否真在 p2。详见 `board/logo/README.md`。
 
 ## 7. tools/ 私有二进制与分发授权
 

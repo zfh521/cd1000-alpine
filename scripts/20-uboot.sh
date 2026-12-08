@@ -72,6 +72,15 @@ else
     [ -f "$UB/uboot.img" ] || die "make.sh did not produce uboot.img (see KNOWN-ISSUES.md #2)"
     cp "$LOADER" "$OUT_DIR/MiniLoaderAll.bin"
     cp "$UB/uboot.img" "$OUT_DIR/uboot.img"
+
+    # Save the mkimage built from THIS U-Boot tree for 40-rootfs.sh. It must
+    # match the device U-Boot's legacy-script format: 2017.09 terminates the
+    # script size table with 0xffffffff, host u-boot-tools (2025.01) uses
+    # 0x00000000 and makes `source` execute garbage. Cached alongside uboot.img
+    # so a cache-reuse build still has the matching tool.
+    [ -x "$UB/tools/mkimage" ] || die "U-Boot tree did not build tools/mkimage"
+    cp "$UB/tools/mkimage" "$OUT_DIR/mkimage"
+    log "saved matching mkimage: $OUT_DIR/mkimage"
 fi
 
 sha256sum "$OUT_DIR/MiniLoaderAll.bin" "$OUT_DIR/uboot.img"

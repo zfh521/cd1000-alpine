@@ -5,7 +5,7 @@
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 load_manifest
-for t in curl docker cpio gzip openssl mke2fs mksquashfs sha256sum tar mkimage; do need "$t"; done
+for t in curl docker cpio gzip openssl mke2fs mksquashfs sha256sum tar; do need "$t"; done
 
 RF="$WORK_DIR/rootfs"
 IRD="$WORK_DIR/initramfs"
@@ -68,14 +68,24 @@ log "creating boot partition image ($BOOT_SIZE)"
 cp "$OUT_DIR/Image" "$OUT_DIR/rk3528-cd1000-linux.dtb" "$OUT_DIR/initramfs" "$BOOT/"
 cp "$ROOT/boot/extlinux.conf" "$BOOT/extlinux/extlinux.conf"
 
-# U-Boot splash via boot.scr: mkimage wraps boot/boot.cmd as a legacy script
-# image with the 64-byte header that `source` expects. bootcmd (see the U-Boot
-# bootenv patch) loads /boot.scr from p2 and sources it, which ext4loads the
-# BMP into RAM and calls rockchip_show_bmp before sysboot. If either file is
-# missing the script/bootcmd fall back to a plain sysboot, so the image still
-# boots with no logo.
+# U-Boot splash via boot.scr: wrap boot/boot.cmd as a legacy script image with
+# mkimage. It MUST be the mkimage built from the pinned U-Boot 2017.09 tree
+# (out/mkimage, saved by 20-uboot.sh), NOT the host's u-boot-tools: the device
+# `source` finds the script body via a size table terminated by 0xffffffff,
+# while mkimage 2025.01 writes 0x00000000 and makes `source` execute garbage.
+# bootcmd (see the U-Boot bootenv patch) loads /boot.scr from p2 and sources it,
+# which ext4loads the BMP into RAM and calls rockchip_show_bmp before sysboot.
+# If either file is missing it falls back to a plain sysboot.
 log "building boot.scr + installing splash BMP"
-mkimage -A arm64 -O linux -T script -C none -n "CD1000 boot script" \
+MKIIMAGE="${BOOT_MKIMAGE:-}"
+if [ -z "$MKIIMAGE" ]; then
+    for cand in "$OUT_DIR/mkimage" "$ROOT/prebuilt/mkimage"; do
+        [ -x "$cand" ] && { MKIIMAGE="$cand"; break; }
+    done
+fi
+[ -n "$MKIIMAGE" ] && [ -x "$MKIIMAGE" ] || die \
+    "matching mkimage (U-Boot 2017.09) not found; 20-uboot.sh saves it to out/mkimage, or set BOOT_MKIMAGE. Do NOT use the host u-boot-tools (see KNOWN-ISSUES.md)."
+"$MKIIMAGE" -A arm64 -O linux -T script -C none -n "CD1000 boot script" \
     -d "$ROOT/boot/boot.cmd" "$BOOT/boot.scr"
 cp "$ROOT/board/logo/logo.bmp" "$BOOT/logo.bmp"
 

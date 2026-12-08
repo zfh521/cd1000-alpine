@@ -21,7 +21,8 @@ want_build() {
 }
 
 uboot_cache_complete() {
-    [ -f "$OUT_DIR/MiniLoaderAll.bin" ] && [ -f "$OUT_DIR/uboot.img" ]
+    [ -f "$OUT_DIR/MiniLoaderAll.bin" ] && [ -f "$OUT_DIR/uboot.img" ] &&
+        [ -x "$OUT_DIR/mkimage" ]
 }
 
 kernel_cache_complete() {

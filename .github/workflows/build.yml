@@ -87,6 +87,7 @@ jobs:
           path: |
             out/MiniLoaderAll.bin
             out/uboot.img
+            out/mkimage
           key: cd1000-uboot-${{ env.UB_HASH }}-${{ github.run_id }}
           restore-keys: cd1000-uboot-${{ env.UB_HASH }}-
 
@@ -112,6 +113,7 @@ jobs:
           path: |
             out/MiniLoaderAll.bin
             out/uboot.img
+            out/mkimage
           key: cd1000-uboot-${{ env.UB_HASH }}-${{ github.run_id }}
 
       - name: Cache kernel artifacts
