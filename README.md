@@ -92,7 +92,7 @@ CI 不产出 GPT 整盘镜像；`update.img` 由 `70-pack.sh` 在 runner 上直�
 Ubuntu runner 上：
 
 1. 安装交叉工具链、dtc、e2fsprogs、squashfs-tools、qemu-user-static、zstd 等（**不需要 `gptfdisk`**）；
-2. `docker/setup-qemu-action` 注册 arm64 binfmt；
+2. `40-rootfs.sh` 用 `chroot` + 拷进 rootfs 的 `qemu-aarch64-static` 原地装 arm64 包、生成 initramfs，**不调用 `docker run`**（构建不再需要 docker daemon）；`docker/setup-qemu-action` 仍保留用于注册 arm64 binfmt，但不是 chroot 路径的必要条件；
 3. `05-fetch-rootfs.sh` 作为**独立早期步骤**下载并校验 minirootfs——URL 404 / 校验失败立即报错，不用等内核编译；下载的 tarball 留在 `out/work/` 供后续复用；
 4. `./scripts/build.sh --ci`：按勾选结果复用/编译 U-Boot 与内核，构建 Alpine rootfs 与 initramfs、生成分区镜像；`60-package.sh` 收拢成 `out/package/` 分包 + `package-file` + 动态生成的 `parameter.txt`；`70-pack.sh` 调用 `tools/` 里的 `afptool` + `rkImageMaker` **直接封出 `out/update.img`**；
 5. 上传两个 Artifact：`cd1000-alpine-<sha>-update-img`（可刷 `update.img`，单独下载）和 `cd1000-alpine-<sha>`（稀疏分包压缩的 `cd1000-alpine.tar.zst` + 说明文件）。

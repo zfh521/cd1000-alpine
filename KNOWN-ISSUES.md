@@ -142,6 +142,7 @@ bootargs 里的 `clk_ignore_unused pd_ignore_unused` 保留为额外保险，但
 - 开机 logo 走 **boot.scr**（不是 Android resource 分区，也不是 extlinux 指令）。`bootcmd` 先从 p2 `ext4load /boot.scr` 并 `source`；脚本 `ext4load /logo.bmp` 到 `0x0c000000` 后 `rockchip_show_bmp logo.bmp 0x0c000000`（地址参数是十六进制）再 `sysboot`。boot.scr 缺失时回退纯 sysboot，仍能启动只是无 logo。
 - **首次真机实测踩坑（已修复）**：开机在 `## Executing script at 00c00000` 后刷屏 `Unknown command '<乱码>'` + 大量 `=>`，但内核仍能启动。根因**不是** boot.cmd 内容，而是 boot.scr 的 mkimage 版本：设备 U-Boot 2017.09 的 `source` 用长度表终止符 `0xffffffff` 定位脚本体，而宿主 `u-boot-tools` 的 mkimage 2025.01 写 `0x00000000`，导致 `source` 扫描 RAM 越界执行垃圾。修复：`20-uboot.sh` 把 U-Boot 树自带的 `tools/mkimage` 存成 `out/mkimage` 并随 U-Boot 一起缓存；`40-rootfs.sh` 用它（而非系统 mkimage）打包 boot.scr。正确的 boot.scr 在偏移 0x40 处是 `0000 04bf ffff ffff`。
 - **仍需真机确认**：换用配套 mkimage 后 logo 是否真正显示。若 `rockchip_show_bmp` 仍失败或无显示，优先查 display 在 boot.scr 执行时是否已 probe（`CONFIG_DM_VIDEO=y`，重定位后 probe，正常应就绪）与 `logo.bmp` 是否真在 p2。详见 `board/logo/README.md`。
+- **rootfs 构建不再依赖 docker（2026-12-08 改造）**：`40-rootfs.sh` 原用三处 `docker run --platform linux/arm64`（apk 装包 / sed 改密码 / initramfs 提取库）。改为：把 `qemu-aarch64-static`（静态二进制）拷进 arm64 rootfs，用 `chroot <RF> /usr/bin/qemu-aarch64-static /sbin/apk add ...` 原地装包；改密码是纯文本 `sed`，无需 docker；`busybox-static`/`e2fsprogs` 本就在 `apk-world.txt`，initramfs 直接从装好的 rootfs 提取 mke2fs，`ldd` 也在同一 qemu chroot 里跑。结束时删除 rootfs 里的 qemu，不污染镜像。依赖：`qemu-user-static`（CI 已装）；脚本自动把 `/usr/sbin` 加进 PATH（mke2fs 在那）。已在远端 Debian 13 真机端到端验证：38 包装好、initramfs 含 mke2fs+loader+6 库、boot.img/rootfs.img 均产出、无 qemu 泄漏。
 
 ## 7. tools/ 私有二进制与分发授权
 

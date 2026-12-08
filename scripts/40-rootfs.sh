@@ -3,9 +3,18 @@
 # squashfs rootfs image. The writable layer (p4 userdata) is created on first
 # boot by initramfs/init and is deliberately not produced here.
 set -euo pipefail
+# mke2fs lives in /usr/sbin, which some host shells omit from a non-root PATH.
+PATH="$PATH:/usr/sbin:/sbin"
+export PATH
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 load_manifest
-for t in curl docker cpio gzip openssl mke2fs mksquashfs sha256sum tar; do need "$t"; done
+for t in curl cpio gzip openssl mke2fs mksquashfs sha256sum tar; do need "$t"; done
+# arm64 minirootfs packages are installed in-place via chroot + qemu instead of
+# `docker run --platform linux/arm64` (which needs a working docker daemon and,
+# on the build host, is an extra moving part). qemu-aarch64-static is a static
+# x86 binary copied into the arm64 rootfs so `chroot` can run its binaries.
+QEMU_STATIC="$(command -v qemu-aarch64-static || true)"
+[ -n "$QEMU_STATIC" ] || die "qemu-aarch64-static missing (apt install qemu-user-static)"
 
 RF="$WORK_DIR/rootfs"
 IRD="$WORK_DIR/initramfs"
@@ -22,10 +31,15 @@ TARBALL="$WORK_DIR/$MINIROOTFS"
 log "unpacking minirootfs into rootfs staging"
 maybe_sudo tar -xzf "$TARBALL" -C "$RF"
 
-log "installing packages from rootfs/apk-world.txt"
+# Make the arm64 rootfs executable in-place: drop the static qemu into it and
+# chroot through it. No docker daemon needed. Remove it again before packaging
+# so it never lands in the shipped rootfs.
+maybe_sudo cp "$QEMU_STATIC" "$RF/usr/bin/qemu-aarch64-static"
+chroot_apk() { maybe_sudo chroot "$RF" /usr/bin/qemu-aarch64-static /sbin/apk "$@"; }
+
+log "installing packages from rootfs/apk-world.txt (chroot + qemu)"
 PKGS="$(tr '\n' ' ' < "$ROOT/rootfs/apk-world.txt")"
-docker run --rm --platform linux/arm64 -v "$RF:/rootfs" "alpine:$ALPINE_BRANCH" \
-    sh -c "apk add --root /rootfs --arch $ALPINE_ARCH --no-cache --initdb $PKGS"
+chroot_apk add --no-cache $PKGS
 
 log "applying rootfs overlay and root password"
 # The base rootfs files are root-owned (minirootfs tar extracted with sudo),
@@ -33,27 +47,32 @@ log "applying rootfs overlay and root password"
 maybe_sudo cp -a "$ROOT/rootfs/overlay/." "$RF/"
 maybe_sudo mkdir -p "$RF/etc/ssh/sshd_config.d"
 HASH="$(openssl passwd -6 alpine)"
-docker run --rm --platform linux/arm64 -v "$RF:/rootfs" -e CD_HASH="$HASH" \
-    "alpine:$ALPINE_BRANCH" sh -c \
-    'sed -i "s|^root:[^:]*:|root:${CD_HASH}:|" /rootfs/etc/shadow'
+# plain text rewrite of /etc/shadow — no arm64 execution required
+maybe_sudo sed -i "s|^root:[^:]*:|root:${HASH}:|" "$RF/etc/shadow"
 
 log "building initramfs (busybox-static + real mke2fs + /init)"
-docker run --rm --platform linux/arm64 -v "$IRD:/ird" "alpine:$ALPINE_BRANCH" sh -c '
-    apk add --no-cache busybox-static e2fsprogs >/dev/null 2>&1
-    if [ -f /bin/busybox.static ]; then cp /bin/busybox.static /ird/bin/busybox
-    else cp /bin/busybox /ird/bin/busybox; fi
-    # busybox-static has NO mke2fs applet ("mke2fs: applet not found"), so the
-    # first-boot formatting of p4 must use the real e2fsprogs binary. Copy it
-    # plus every shared library ldd reports (loader included) into the
-    # initramfs at the SAME paths, so the dynamic linker resolves them at boot.
-    mkdir -p /ird/sbin /ird/lib /ird/usr/lib /ird/etc
-    cp /sbin/mke2fs /ird/sbin/mke2fs
-    cp /etc/mke2fs.conf /ird/etc/mke2fs.conf 2>/dev/null || :
-    ldd /sbin/mke2fs | grep -oE "/[^ ]+" | sort -u | while read f; do
-        mkdir -p "/ird$(dirname "$f")"
-        cp "$f" "/ird$f"
-    done
-'
+# busybox-static and e2fsprogs are already in apk-world.txt, so the installed
+# rootfs has everything we need. Copy the binaries out of $RF; resolve mke2fs's
+# shared libraries with `ldd` run under the same qemu chroot (it must see the
+# arm64 rootfs's linker + libs), then mirror them at identical paths in $IRD.
+maybe_sudo mkdir -p "$IRD/sbin" "$IRD/lib" "$IRD/usr/lib" "$IRD/etc"
+if [ -f "$RF/bin/busybox.static" ]; then
+    maybe_sudo cp "$RF/bin/busybox.static" "$IRD/bin/busybox"
+else
+    maybe_sudo cp "$RF/bin/busybox" "$IRD/bin/busybox"
+fi
+# busybox-static has NO mke2fs applet ("mke2fs: applet not found"), so the
+# first-boot formatting of p4 must use the real e2fsprogs binary.
+maybe_sudo cp "$RF/sbin/mke2fs" "$IRD/sbin/mke2fs"
+maybe_sudo cp "$RF/etc/mke2fs.conf" "$IRD/etc/mke2fs.conf" 2>/dev/null || :
+MKE2FS_LIBS="$(maybe_sudo chroot "$RF" /usr/bin/qemu-aarch64-static /bin/sh -c \
+    'ldd /sbin/mke2fs' | grep -oE '/[^ ]+' | sort -u || true)"
+for f in $MKE2FS_LIBS; do
+    maybe_sudo mkdir -p "$IRD$(dirname "$f")"
+    maybe_sudo cp "$RF$f" "$IRD$f"
+done
+# qemu was only needed to build; do not ship it inside the rootfs image.
+maybe_sudo rm -f "$RF/usr/bin/qemu-aarch64-static"
 cp "$ROOT/initramfs/init" "$IRD/init"
 
 # Files inside the images must be root-owned. Leave $BOOT alone until AFTER
