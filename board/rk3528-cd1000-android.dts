@@ -1,0 +1,352 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * CD1000 (RK3528, 2GB LP4X) -- Android device tree.
+ *
+ * Board-specific source reconstructed from the stock Android boot DTB:
+ *   board/dtbs/cd1000_boot.dts (decompiled from the factory boot.img).
+ *
+ * Base is rk3528-evb.dtsi + rk3528-android.dtsi -- the stock DTB declares
+ * compatible = "rockchip,rk3528-evb", NOT the EVB3 LP4X variant.  The
+ * overrides below are what CD1000 changes relative to that reference:
+ *
+ *  - power key on gpio4_10 (EVB uses adc-keys), wakeup capable
+ *  - work LED on gpio3_17, driven by the vendor "vanzeak,gpio" driver
+ *  - ES7202 PDM headset ADC + HYM8563 RTC on i2c6
+ *  - analogue PA enable on gpio4_2, headphone detect on gpio4_3
+ *  - Wi-Fi/BT on SDIO using gpio1 pins (EVB routes Wi-Fi over PCIe/gpio3)
+ *  - second GMAC in rgmii-rxid mode, PHY reset on gpio4_18
+ *  - GPIO-controlled 5V system / mic rails, 1V8 / 3V3 S0 rails
+ *  - Android Verified Boot + vendor fstab, permissive SELinux on cmdline
+ *
+ * Known board quirk: vcc5v0_otg uses gpio4_17, which the kernel-side Alpine
+ * DTS deliberately disables.  It is kept here to match the factory Android
+ * firmware; see rk3528-cd1000-linux.dts and KNOWN-ISSUES.md for details.
+ */
+
+/dts-v1/;
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/rk-input.h>
+
+#include "rk3528-evb.dtsi"
+#include "rk3528-android.dtsi"
+
+/ {
+	model = "CD1000 RK3528 LP4X (Android)";
+	compatible = "rockchip,rk3528-cd1000", "rockchip,rk3528-evb", "rockchip,rk3528";
+
+	/* EVB ES7243 microphone card is not populated on CD1000. */
+	/delete-node/ es7243-sound;
+
+	/* POWER key: gpio4_10, active low, wakeup source. */
+	gpio_keys: gpio-keys {
+		compatible = "gpio-keys";
+		pinctrl-names = "default";
+		pinctrl-0 = <&pwr_key>;
+
+		power {
+			wakeup-source;
+			gpios = <&gpio4 RK_PB2 GPIO_ACTIVE_LOW>;
+			label = "GPIO Power";
+			linux,code = <KEY_POWER>;
+		};
+	};
+
+	/*
+	 * Vendor private driver for the work LED (gpio3_17 / gpio113, active
+	 * high).  On Linux this pin is driven by a fixed regulator instead.
+	 */
+	vanzeak_gpio: vanzeak-gpio {
+		compatible = "vanzeak,gpio";
+		status = "okay";
+		enable-gpios = <&gpio3 RK_PC1 GPIO_ACTIVE_HIGH>;
+	};
+
+	/* GPIO-enabled system rail: gpio0_1 drives vcc5v0_sys_s0. */
+	vcc5v0_sys_s0: vcc5v0-sys-s0 {
+		compatible = "regulator-fixed";
+		regulator-name = "vcc5v0_sys_s0";
+		regulator-always-on;
+		regulator-boot-on;
+		regulator-min-microvolt = <5000000>;
+		regulator-max-microvolt = <5000000>;
+		vin-supply = <&vcc5v0_sys>;
+		enable-active-high;
+		gpio = <&gpio0 RK_PA1 GPIO_ACTIVE_HIGH>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&vcc5v_power_en>;
+	};
+
+	vcc_1v8_s0: vcc-1v8-s0 {
+		compatible = "regulator-fixed";
+		regulator-name = "vcc_1v8_s0";
+		regulator-always-on;
+		regulator-boot-on;
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+		vin-supply = <&vcc5v0_sys_s0>;
+	};
+
+	vcc_3v3_s0: vcc-3v3-s0 {
+		compatible = "regulator-fixed";
+		regulator-name = "vcc_3v3";
+		regulator-always-on;
+		regulator-boot-on;
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		vin-supply = <&vcc5v0_sys_s0>;
+	};
+
+	vdd_0v9_s0: vdd-0v9-s0 {
+		compatible = "regulator-fixed";
+		regulator-name = "vdd_0v9_s0";
+		regulator-always-on;
+		regulator-boot-on;
+		regulator-min-microvolt = <900000>;
+		regulator-max-microvolt = <900000>;
+		vin-supply = <&vcc5v0_sys_s0>;
+	};
+
+	/* Microphone bias: gpio4_0. */
+	vcc_mic: vcc-mic-regulator {
+		compatible = "regulator-fixed";
+		gpio = <&gpio4 RK_PA0 GPIO_ACTIVE_HIGH>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&vcc_mics>;
+		regulator-name = "vcc_mic";
+		enable-active-high;
+		regulator-always-on;
+		regulator-boot-on;
+		vin-supply = <&vcc5v0_sys>;
+	};
+
+	/* SDIO Wi-Fi power sequencing: reset drives gpio1_6. */
+	sdio_pwrseq: sdio-pwrseq {
+		compatible = "mmc-pwrseq-simple";
+		pinctrl-names = "default";
+		pinctrl-0 = <&wifi_enable &clkm1_32k_out>;
+		reset-gpios = <&gpio1 RK_PA6 GPIO_ACTIVE_LOW>;
+	};
+
+	/*
+	 * Wi-Fi: chip select / wake on gpio1, not the EVB's PCIe/gpio3
+	 * wiring.  wifi_chip_type is a single byte in the stock DTB.
+	 */
+	wireless_wlan: wireless-wlan {
+		compatible = "wlan-platdata";
+		rockchip,grf = <&grf>;
+		wifi_chip_type = /bits/ 8 <0>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&wifi_enable &wifi_host_wake_irq>;
+		WIFI,host_wake_irq = <&gpio1 RK_PA7 GPIO_ACTIVE_HIGH>;
+		status = "okay";
+	};
+
+	/* Bluetooth: UART2 mux1 on gpio1_8/9, reset on gpio1_17. */
+	wireless_bluetooth: wireless-bluetooth {
+		compatible = "bluetooth-platdata";
+		uart_rts_gpios = <&gpio3 RK_PA2 GPIO_ACTIVE_LOW>;
+		pinctrl-names = "default", "rts_gpio";
+		pinctrl-0 = <&uart2m1_rtsn>;
+		pinctrl-1 = <&uart2m0_gpios>;
+		BT,reset_gpio = <&gpio1 RK_PC1 GPIO_ACTIVE_HIGH>;
+		BT,wake_host_irq = <&gpio1 RK_PC2 GPIO_ACTIVE_HIGH>;
+		status = "okay";
+	};
+
+	/* ES7202 PDM ADC for the 3.5mm headset/mic, plus board RTC. */
+	es7202_sound: es7202-sound {
+		status = "okay";
+		compatible = "rockchip,multicodecs-card";
+		rockchip,card-name = "rockchipes7202";
+		io-channels = <&saradc 3>;
+		io-channel-names = "adc-detect";
+		keyup-threshold-microvolt = <1800000>;
+		rockchip,format = "pdm";
+		rockchip,mclk-fs = <256>;
+		rockchip,cpu = <&pdm>;
+		rockchip,codec = <&es7202>;
+		hp-det-gpio = <&gpio4 RK_PA3 GPIO_ACTIVE_HIGH>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&hp_det>;
+
+		play-pause-key {
+			label = "playpause";
+			linux,code = <KEY_PLAYPAUSE>;
+			press-threshold-microvolt = <2000>;
+		};
+	};
+};
+
+/* Stock boot cmdline: rk_gmac-dwmac async probe and permissive SELinux. */
+&chosen {
+	bootargs = "earlycon=uart8250,mmio32,0xff9f0000 console=ttyFIQ0 driver_async_probe=dwmmc_rockchip,rk_gmac-dwmac,rockchip-drm drm_kms_helper.fbdev_emulation=0 androidboot.selinux=permissive";
+};
+
+/* Android Verified Boot metadata (from stock DTB firmware/android). */
+&{/firmware} {
+	android {
+		compatible = "android,firmware";
+		boot_devices = "ffbf0000.mmc";
+
+		vbmeta {
+			compatible = "android,vbmeta";
+			parts = "vbmeta,boot,system,vendor,dtbo";
+		};
+
+		fstab {
+			compatible = "android,fstab";
+
+			vendor {
+				compatible = "android,vendor";
+				dev = "/dev/block/by-name/vendor";
+				type = "ext4";
+				mnt_flags = "ro,barrier=1,inode_readahead_blks=8";
+				fsmgr_flags = "wait,avb";
+			};
+		};
+	};
+};
+
+&pinctrl {
+	power-gpio {
+		vcc5v_power_en: vcc5v-power-en {
+			rockchip,pins = <0 RK_PA1 RK_FUNC_GPIO &pcfg_pull_up>;
+		};
+	};
+
+	work-leds {
+		vcc_mics: vcc-mics {
+			rockchip,pins = <4 RK_PA0 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+	};
+
+	headphone {
+		hp_det: hp-det {
+			rockchip,pins = <4 RK_PA3 RK_FUNC_GPIO &pcfg_pull_up>;
+		};
+	};
+
+	keys {
+		pwr_key: pwr-key {
+			rockchip,pins = <4 RK_PB2 RK_FUNC_GPIO &pcfg_pull_up>;
+		};
+	};
+
+	wireless-wlan {
+		wifi_enable: wifi-enable {
+			rockchip,pins = <1 RK_PA6 RK_FUNC_GPIO &pcfg_output_high>;
+		};
+
+		wifi_host_wake_irq: wifi-host-wake-irq {
+			rockchip,pins = <1 RK_PA7 RK_FUNC_GPIO &pcfg_pull_down>;
+		};
+	};
+
+	wireless-bluetooth {
+		uart2m0_gpios: uart2m0-gpios {
+			rockchip,pins = <1 RK_PB2 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+	};
+};
+
+&i2c6 {
+	status = "okay";
+
+	/* EVB microphone array is not populated on CD1000. */
+	/delete-node/ es7243e@10;
+	/delete-node/ es7243e@11;
+	/delete-node/ es7243e@12;
+
+	es7202: es7202@30 {
+		status = "okay";
+		#sound-dai-cells = <0>;
+		compatible = "ES7202_PDM_ADC_1";
+		reg = <0x30>;
+	};
+
+	hym8563: hym8563@51 {
+		compatible = "haoyu,hym8563";
+		reg = <0x51>;
+	};
+};
+
+&uart2 {
+	status = "okay";
+	pinctrl-names = "default";
+	pinctrl-0 = <&uart2m1_xfer &uart2m1_ctsn>;
+};
+
+&pdm {
+	status = "okay";
+	pinctrl-0 = <&pdm_clk1 &pdm_sdi2>;
+	rockchip,path-map = <2 1 0 3>;
+};
+
+&acodec {
+	pa-ctl-gpios = <&gpio4 RK_PA2 GPIO_ACTIVE_HIGH>;
+	hp-ctl-gpios = <&gpio0 RK_PA0 GPIO_ACTIVE_HIGH>;
+};
+
+&sai0 {
+	status = "okay";
+};
+
+&bt_sco {
+	status = "okay";
+};
+
+&bt_sound {
+	status = "okay";
+};
+
+&spdif_8ch {
+	status = "disabled";
+};
+
+&adc_keys {
+	status = "disabled";
+};
+
+&sdmmc {
+	status = "okay";
+};
+
+&sdio0 {
+	status = "okay";
+	supports-sdio;
+	bus-width = <4>;
+	disable-wp;
+	cap-sd-highspeed;
+	cap-sdio-irq;
+	keep-power-in-suspend;
+	non-removable;
+	mmc-pwrseq = <&sdio_pwrseq>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&sdio0_bus4 &sdio0_cmd &sdio0_clk>;
+	rockchip,default-sample-phase = <90>;
+};
+
+&gmac1 {
+	status = "okay";
+	phy-mode = "rgmii-rxid";
+	clock_in_out = "output";
+	snps,reset-gpio = <&gpio4 RK_PC2 GPIO_ACTIVE_LOW>;
+	snps,reset-active-low;
+	snps,reset-delays-us = <0 20000 100000>;
+	tx_delay = <0x30>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&rgmii_miim
+		     &rgmii_tx_bus2
+		     &rgmii_rx_bus2
+		     &rgmii_rgmii_clk
+		     &rgmii_rgmii_bus>;
+	phy-handle = <&rgmii_phy>;
+};
+
+&mdio1 {
+	rgmii_phy: phy@1 {
+		compatible = "ethernet-phy-ieee802.3-c22";
+		reg = <1>;
+	};
+};

@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * CD1000 (RK3528, 2GB LP4X) -- U-Boot device tree.
+ *
+ * Board-specific source reconstructed from the factory U-Boot DTB:
+ *   board/dtbs/cd1000_uboot.dts -- the fdt node of the FIT image packed
+ *   into uboot.img (its data-size 0x1b49 = 6985 bytes = cd1000_uboot.dtb).
+ *
+ * Base is the U-Boot tree's rk3528-evb.dts (rk3528.dtsi + rk3528-u-boot.dtsi).
+ * The stock CD1000 U-Boot DTB declares compatible = "rockchip,rk3528-evb";
+ * a semantic diff against the EVB u-boot.dtb shows exactly three board
+ * differences, all reproduced below:
+ *
+ *  - no PCIe on CD1000: combphy_pu is left disabled / not retained for U-Boot
+ *  - gpio3 and gpio4 banks are not retained for U-Boot (nor their aliases)
+ *  - SPL boot order drops the SD slot: eMMC -> SPI-NAND -> SPI-NOR
+ *
+ * Everything else (SCMI clocks, GRF/CRU, UART2 console, SARADC volume-up
+ * key, eMMC HS400, SFC NOR/NAND, crypto/RNG, usb2-phy OTG port, sdmmc
+ * pinctrl, secure OTP) is inherited unchanged from the EVB base.
+ *
+ * Installed by scripts/10-patches.sh into U-Boot's arch/arm/dts/ and selected
+ * by CONFIG_DEFAULT_DEVICE_TREE=rk3528-cd1000 in configs/rk3528_defconfig.
+ * board/rk3528-cd1000-u-boot.dts is the identical reference copy.
+ */
+
+/dts-v1/;
+#include "rk3528-evb.dts"
+
+/ {
+	model = "CD1000 RK3528 LP4X (U-Boot)";
+	compatible = "rockchip,rk3528-cd1000", "rockchip,rk3528-evb", "rockchip,rk3528";
+
+	/* No SD card slot on CD1000: eMMC -> SPI-NAND -> SPI-NOR. */
+	chosen {
+		u-boot,spl-boot-order = &sdhci, &spi_nand, &spi_nor;
+	};
+};
+
+/* CD1000 has no PCIe; keep combphy_pu out of the U-Boot DTB. */
+&combphy_pu {
+	/delete-property/ u-boot,dm-pre-reloc;
+	status = "disabled";
+};
+
+/* U-Boot does not need the gpio3/gpio4 banks on CD1000. */
+&gpio3 {
+	/delete-property/ u-boot,dm-pre-reloc;
+};
+
+&gpio4 {
+	/delete-property/ u-boot,dm-pre-reloc;
+};

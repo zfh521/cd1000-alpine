@@ -5,7 +5,7 @@
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 load_manifest
-for t in curl docker cpio gzip openssl mke2fs mksquashfs sha256sum tar; do need "$t"; done
+for t in curl docker cpio gzip openssl mke2fs mksquashfs sha256sum tar mkimage; do need "$t"; done
 
 RF="$WORK_DIR/rootfs"
 IRD="$WORK_DIR/initramfs"
@@ -67,6 +67,18 @@ maybe_sudo chmod 0755 "$IRD/init" "$IRD/bin/busybox"
 log "creating boot partition image ($BOOT_SIZE)"
 cp "$OUT_DIR/Image" "$OUT_DIR/rk3528-cd1000-linux.dtb" "$OUT_DIR/initramfs" "$BOOT/"
 cp "$ROOT/boot/extlinux.conf" "$BOOT/extlinux/extlinux.conf"
+
+# U-Boot splash via boot.scr: mkimage wraps boot/boot.cmd as a legacy script
+# image with the 64-byte header that `source` expects. bootcmd (see the U-Boot
+# bootenv patch) loads /boot.scr from p2 and sources it, which ext4loads the
+# BMP into RAM and calls rockchip_show_bmp before sysboot. If either file is
+# missing the script/bootcmd fall back to a plain sysboot, so the image still
+# boots with no logo.
+log "building boot.scr + installing splash BMP"
+mkimage -A arm64 -O linux -T script -C none -n "CD1000 boot script" \
+    -d "$ROOT/boot/boot.cmd" "$BOOT/boot.scr"
+cp "$ROOT/board/logo/logo.bmp" "$BOOT/logo.bmp"
+
 maybe_sudo chown -R 0:0 "$BOOT"
 maybe_sudo mke2fs -t ext4 -F -q -L boot -b 4096 -d "$BOOT" \
     "$OUT_DIR/boot.img" "$BOOT_SIZE"

@@ -1,14 +1,17 @@
 diff --git a/include/configs/rk3528_common.h b/include/configs/rk3528_common.h
 --- a/include/configs/rk3528_common.h
 +++ b/include/configs/rk3528_common.h
-@@ -104,7 +104,10 @@
+@@ -104,7 +104,13 @@
  	"partitions=" PARTS_RKIMG \
  	ROCKCHIP_DEVICE_SETTINGS \
  	RKIMG_DET_BOOTDEV \
 -	BOOTENV
 +	BOOTENV \
 +	"fdt_addr1_r=0x0a100000\0" \
-+	"bootcmd=sysboot mmc 0:2 any 0x8000000 /extlinux/extlinux.conf\0" \
++	"logo_addr=0x0c000000\0" \
++	"bootcmd=if ext4load mmc 0:2 0x00c00000 /boot.scr; then " \
++		"source 0x00c00000; else " \
++		"sysboot mmc 0:2 any 0x8000000 /extlinux/extlinux.conf; fi\0" \
 +	"bootdelay=2\0"
  #endif
  

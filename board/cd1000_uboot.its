@@ -1,0 +1,127 @@
+/*
+ * CD1000 (RK3528) -- U-Boot FIT image source (.its), reconstructed.
+ *
+ * Reconstructed from board/dtbs/cd1000_uboot_0.dts, which is the FIT image
+ * header DTB extracted from the factory uboot.img.  That file is a *binary*
+ * FIT blob decompiled back to DTS, so it contains mkimage-generated fields
+ * that are NOT hand-written in the real .its source:
+ *
+ *   - /memreserve/, version, totalsize, timestamp         (FIT header)
+ *   - data-size / data-position on every image            (mkimage layout)
+ *   - literal sha256 "value = <...>" on each hash         (mkimage computes)
+ *   - the "signature" node with key-name-hint = "dev"      (mkimage -f sign)
+ *
+ * This .its keeps the authentic structure, load addresses, descriptions,
+ * image ordering and signing policy so it documents exactly how the factory
+ * uboot.img was assembled.  To actually build with it, point data =
+ * /incbin/() at the real blobs and let mkimage fill in hashes/signatures.
+ *
+ * Factory FIT layout (from cd1000_uboot_0.dts):
+ *   image          load addr       size        data-position
+ *   uboot          0x00200000      0x115f28    0x1000
+ *   atf-1 (BL31)   0x00080000      0x22d62     0x117000
+ *   atf-2          0xfe48d000      0x3000      0x139e00
+ *   atf-3          0xfe490000      0x1c24      0x13ce00
+ *   optee (BL32)   (runtime)       0x71998     0x13ec00
+ *   fdt            (attached)      0x1b49      0x1b0600
+ *   FIT total: 0x1b2600 bytes, timestamp 0x681c2252 (2025-04-29)
+ *   config "rk3528-evb": firmware=atf-1, loadables=uboot/atf-2/atf-3/optee,
+ *   fdt=fdt, signed sha256,rsa2048 with key "dev", sign-images=firmware/
+ *   loadables/fdt.
+ *
+ * NOTE: reference reconstruction only -- NOT wired into the build.
+ * The vendor make.sh generates its own u-boot.its via fit_nodes.sh.
+ */
+
+/dts-v1/;
+
+/ {
+	description = "FIT Image with ATF/OP-TEE/U-Boot/MCU";
+	#address-cells = <1>;
+
+	images {
+		/* The blob filenames below are placeholders: a packed FIT blob does
+		 * not retain source paths.  Substitute the real files when building. */
+		uboot {
+			description = "U-Boot";
+			data = /incbin/("u-boot-nodtb.bin");
+			type = "standalone";
+			arch = "arm64";
+			os = "U-Boot";
+			compression = "none";
+			load = <0x200000>;
+			hash { algo = "sha256"; };
+		};
+
+		atf-1 {
+			description = "ARM Trusted Firmware";
+			data = /incbin/("bl31.bin");
+			type = "firmware";
+			arch = "arm64";
+			os = "arm-trusted-firmware";
+			compression = "none";
+			load = <0x80000>;
+			hash { algo = "sha256"; };
+		};
+
+		atf-2 {
+			description = "ARM Trusted Firmware";
+			data = /incbin/("atf-2.bin");
+			type = "firmware";
+			arch = "arm64";
+			os = "arm-trusted-firmware";
+			compression = "none";
+			load = <0xfe48d000>;
+			hash { algo = "sha256"; };
+		};
+
+		atf-3 {
+			description = "ARM Trusted Firmware";
+			data = /incbin/("atf-3.bin");
+			type = "firmware";
+			arch = "arm64";
+			os = "arm-trusted-firmware";
+			compression = "none";
+			load = <0xfe490000>;
+			hash { algo = "sha256"; };
+		};
+
+		optee {
+			description = "OP-TEE";
+			data = /incbin/("tee.bin");
+			type = "firmware";
+			arch = "arm64";
+			os = "op-tee";
+			compression = "none";
+			/* Factory blob stores a relocated load address (decompiled here
+			 * as "\b@", "").  Set the real TEE load address when building. */
+			hash { algo = "sha256"; };
+		};
+
+		fdt {
+			description = "U-Boot dtb";
+			data = /incbin/("rk3528-cd1000-u-boot.dtb");
+			type = "flat_dt";
+			arch = "arm64";
+			compression = "none";
+			hash { algo = "sha256"; };
+		};
+	};
+
+	configurations {
+		default = "conf";
+
+		conf {
+			description = "rk3528-evb";
+			rollback-index = <0x0>;
+			firmware = "atf-1";
+			loadables = "uboot", "atf-2", "atf-3", "optee";
+			fdt = "fdt";
+			signature {
+				algo = "sha256,rsa2048";
+				key-name-hint = "dev";
+				sign-images = "firmware", "loadables", "fdt";
+			};
+		};
+	};
+};

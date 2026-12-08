@@ -34,10 +34,11 @@ sources/manifest.env        固定上游 commit / 版本 / 分区尺寸
 sources/link-sources.sh     本地构建机软链到已有源码树（src/ 是 link）
                             构建副本在 out/work/src/，补丁只打在副本上，不污染原树
 patches/kernel|uboot/       5 个补丁（详见各文件头注释）
-board/                      CD1000 板级 DTS
+board/                      CD1000 板级 DTS；board/logo/ 开机 logo（BMP + 生成脚本 + 说明）
 configs/                    kernel .config、U-Boot defconfig、parameter/package-file 模板
 initramfs/init              initramfs /init（从 cmdline 取 root= 并带 fallback 探测）
 boot/extlinux.conf          sysboot 配置
+boot/boot.cmd               U-Boot 开机脚本源码（显示 logo 后 sysboot；构建时打包成 boot.scr）
 rootfs/overlay/             叠加到 Alpine base 的配置（inittab/tty1/ttyS0/sshd/网络…）
 scripts/                    构建流水线（05 → 00→40 + 60 + 70，由 build.sh 编排）
                             05-fetch-rootfs.sh 前置下载并校验 minirootfs（幂等，CI 单独一步 fail-fast）

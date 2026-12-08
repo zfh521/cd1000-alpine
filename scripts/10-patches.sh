@@ -12,6 +12,22 @@ apply_patches "$SRC_DIR/u-boot" "$PATCH_UBOOT"
 DTS_DIR="$SRC_DIR/kernel/arch/arm64/boot/dts/rockchip"
 cp "$ROOT/board/rk3528-cd1000-linux.dts" "$DTS_DIR/rk3528-cd1000-linux.dts"
 cp "$ROOT/configs/kernel-6.12.69.config" "$SRC_DIR/kernel/.config"
+
+# Rockchip boot logos. The stock SDK keeps these two BMPs at the kernel source
+# root, where scripts/mkimg + resource_tool pick them up for the resource.img
+# embedded in an Android bootimg. The standalone build uses ext4/sysboot and
+# does NOT consume them from here (see board/logo/README.md); copying them is
+# harmless and keeps the standard location populated. The actual splash shown
+# at boot comes from /logo.bmp in the boot partition, loaded by boot.scr.
+for logo in logo.bmp logo_kernel.bmp; do
+    cp "$ROOT/board/logo/$logo" "$SRC_DIR/kernel/$logo"
+done
+
+# U-Boot board DTS: install the CD1000 tree and select it in defconfig.
+# CONFIG_DEFAULT_DEVICE_TREE=rk3528-cd1000 (see configs/rk3528_defconfig)
+# makes U-Boot's dts/Makefile build arch/arm/dts/rk3528-cd1000.dtb.
+UBOOT_DTS_DIR="$SRC_DIR/u-boot/arch/arm/dts"
+cp "$ROOT/board/rk3528-cd1000.dts" "$UBOOT_DTS_DIR/rk3528-cd1000.dts"
 cp "$ROOT/configs/rk3528_defconfig" "$SRC_DIR/u-boot/configs/rk3528_defconfig"
 
 # Keep the module directory name stable (6.12.69) regardless of the git state
