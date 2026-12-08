@@ -54,10 +54,11 @@ if ! want_build "$BUILD_KERNEL" && ! kernel_cache_complete; then
 fi
 log "BUILD_UBOOT=$BUILD_UBOOT  BUILD_KERNEL=$BUILD_KERNEL"
 
-# Fetch + verify the Alpine minirootfs BEFORE any expensive compilation. In CI
-# this is also a standalone early step, so a bad URL / CDN 404 fails fast. The
-# script is idempotent (reuses the tarball), so calling it here is cheap.
+# Fetch + verify the Alpine minirootfs and the local apk repository BEFORE any
+# expensive compilation. In CI these are also standalone early steps, so a bad
+# URL / CDN 404 fails fast. Both scripts are idempotent (reuse cached files).
 "$ROOT/scripts/05-fetch-rootfs.sh"
+"$ROOT/scripts/06-fetch-apks.sh"
 
 # Tell the workflow which artifacts are actually fresh, so cache/save uploads
 # exactly those and does not leave an empty cache behind for the next run.

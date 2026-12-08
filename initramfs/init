@@ -62,7 +62,7 @@ for n in 0 1 2; do
 		DATA_CANDIDATES="$DATA_CANDIDATES /dev/mmcblk${n}p4"
 done
 
-# Real mke2fs (from e2fsprogs) is bundled in the initramfs; busybox-static has
+# Real mke2fs (from e2fsprogs) is bundled in the initramfs; busybox has
 # no mke2fs applet. Keep stderr visible here so a format failure is diagnosable
 # instead of being silently swallowed.
 MKE2FS=/sbin/mke2fs

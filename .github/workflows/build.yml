@@ -45,6 +45,9 @@ jobs:
           echo "UB_HASH=$UB" >> "$GITHUB_ENV"
           echo "KE_HASH=$KE" >> "$GITHUB_ENV"
           echo "UB_HASH=$UB  KE_HASH=$KE"
+          # Used as the key for the small local apk repository cache.
+          source sources/manifest.env
+          echo "ALPINE_VER=$ALPINE_VERSION" >> "$GITHUB_ENV"
 
       - name: Install build dependencies
         run: |
@@ -75,10 +78,30 @@ jobs:
       - name: Preflight (shell syntax + nounset traps)
         run: ./scripts/selfcheck.sh
 
-      # Fail fast: verify the minirootfs URL + checksum before spending 15 min
-      # compiling kernel/U-Boot. The downloaded tarball is reused by build.sh.
+      # Only apks/aarch64 (~14 MiB) is cached; the 490 MiB alpine-uboot
+      # tarball itself is not, and 06-fetch-apks.sh skips work on a cache hit.
+      - name: Restore Alpine apk repository cache
+        id: apk-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: out/work/apks
+          key: cd1000-apks-${{ env.ALPINE_VER }}-v1
+
+      # Fail fast: verify the minirootfs URL + checksum and extract the local
+      # apk repository before spending 15 min compiling kernel/U-Boot. Both
+      # downloaded files are reused by build.sh.
       - name: Fetch Alpine minirootfs (early)
         run: ./scripts/05-fetch-rootfs.sh
+
+      - name: Fetch Alpine local apk repository (early)
+        run: ./scripts/06-fetch-apks.sh
+
+      - name: Cache Alpine apk repository
+        if: ${{ steps.apk-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: out/work/apks
+          key: cd1000-apks-${{ env.ALPINE_VER }}-v1
 
       - name: Restore U-Boot artifacts from cache
         if: ${{ !inputs.build_uboot }}

@@ -29,9 +29,11 @@ TARBALL="$WORK_DIR/$MINIROOTFS"
 
 log "fetching official Alpine minirootfs ($ALPINE_VERSION $ALPINE_ARCH)"
 if [ ! -f "$TARBALL" ]; then
-    # --retry-all-errors also retries transient CDN 404s; on failure die()
-    # prints the full URL so the report identifies *which* fetch failed.
-    curl -fsSL --retry 3 --retry-all-errors --retry-delay 3 \
+    # curl <7.71 (e.g. Ubuntu 20.04) has no --retry-all-errors; these flags
+    # cover transport failures and slow links. die() prints the full URL so
+    # the report identifies *which* fetch failed.
+    curl -fsSL --retry 3 --retry-delay 3 --retry-connrefused \
+        --speed-time 60 --speed-limit 1024 \
         "$MINIROOTFS_URL" -o "$TARBALL" \
         || die "failed to download minirootfs: $MINIROOTFS_URL"
 else
@@ -40,7 +42,7 @@ fi
 
 EXPECT="${ALPINE_MINIROOTFS_SHA256:-}"
 if [ -z "$EXPECT" ]; then
-    EXPECT="$(curl -fsSL --retry 3 --retry-all-errors --retry-delay 3 \
+    EXPECT="$(curl -fsSL --retry 3 --retry-delay 3 --retry-connrefused \
         "${MINIROOTFS_URL}.sha256" | awk 'NR==1 {print $1}')" \
         || die "failed to download checksum: ${MINIROOTFS_URL}.sha256"
 fi

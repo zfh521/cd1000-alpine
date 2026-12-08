@@ -2,6 +2,11 @@
 # Build Alpine rootfs, initramfs, the ext4 boot image and the read-only
 # squashfs rootfs image. The writable layer (p4 userdata) is created on first
 # boot by initramfs/init and is deliberately not produced here.
+#
+# Package installation is NOT done at build time. The apks/ directory of the
+# official alpine-uboot image is shipped as /var/cache/apk, and a first-boot
+# OpenRC service installs those packages into the p4 overlay. Only the files
+# needed by the initramfs are extracted from the apks here.
 set -euo pipefail
 # mke2fs lives in /usr/sbin, which some host shells omit from a non-root PATH.
 PATH="$PATH:/usr/sbin:/sbin"
@@ -9,78 +14,95 @@ export PATH
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 load_manifest
 for t in curl cpio gzip openssl mke2fs mksquashfs sha256sum tar; do need "$t"; done
-# arm64 minirootfs packages are installed in-place via chroot + qemu instead of
-# `docker run --platform linux/arm64` (which needs a working docker daemon and,
-# on the build host, is an extra moving part). qemu-aarch64-static is a static
-# x86 binary copied into the arm64 rootfs so `chroot` can run its binaries.
+# alpine-uboot apks are aarch64; chroot needs the static qemu binary. No docker
+# daemon and no binfmt_misc registration are required for this path.
 QEMU_STATIC="$(command -v qemu-aarch64-static || true)"
 [ -n "$QEMU_STATIC" ] || die "qemu-aarch64-static missing (apt install qemu-user-static)"
 
 RF="$WORK_DIR/rootfs"
 IRD="$WORK_DIR/initramfs"
 BOOT="$WORK_DIR/boot"
-mkdir -p "$RF" "$IRD/bin" "$BOOT/extlinux" "$OUT_DIR"
+EX="$WORK_DIR/initramfs-payload"
+APK_DIR="$WORK_DIR/apks/aarch64"
+MODULES_SAVE="$WORK_DIR/rootfs-modules-save"
+for d in "$RF" "$IRD" "$BOOT" "$EX" "$MODULES_SAVE"; do assert_in_work "$d"; done
 
-# The minirootfs tarball is fetched + checksum-verified by 05-fetch-rootfs.sh,
-# which build.sh runs before any compilation (and CI runs as its own early
-# step). Call it here too so this script stays safe to run standalone.
+# Both scripts are idempotent: CI calls them early so a bad URL fails fast,
+# build.sh calls them again here for standalone invocations.
 "$ROOT/scripts/05-fetch-rootfs.sh"
+"$ROOT/scripts/06-fetch-apks.sh"
 MINIROOTFS="alpine-minirootfs-${ALPINE_VERSION}-${ALPINE_ARCH}.tar.gz"
 TARBALL="$WORK_DIR/$MINIROOTFS"
+
+[ -d "$APK_DIR" ] || die "local apk cache missing: $APK_DIR"
+[ -n "$(ls -1 "$APK_DIR"/*.apk 2>/dev/null)" ] || die "no .apk files in $APK_DIR"
+
+# 30-kernel.sh (or the CI kernel cache) installs /lib/modules into $RF. Save it
+# before resetting the staging directory, otherwise a kernel rebuild would lose
+# its modules in the final squashfs.
+maybe_sudo rm -rf "$MODULES_SAVE"
+maybe_sudo mkdir -p "$MODULES_SAVE"
+if [ -d "$RF/lib/modules" ]; then
+    maybe_sudo cp -a "$RF/lib/modules/." "$MODULES_SAVE/"
+fi
+
+maybe_sudo rm -rf "$RF" "$IRD" "$BOOT" "$EX"
+mkdir -p "$IRD/bin" "$IRD/sbin" "$IRD/etc" "$IRD/lib" "$IRD/usr/lib" \
+    "$BOOT/extlinux" "$EX" "$OUT_DIR"
+maybe_sudo mkdir -p "$RF/lib/modules" "$RF/var/cache/apk"
 
 log "unpacking minirootfs into rootfs staging"
 maybe_sudo tar -xzf "$TARBALL" -C "$RF"
 
-# Make the arm64 rootfs executable in-place: drop the static qemu into it and
-# chroot through it. No docker daemon needed. Remove it again before packaging
-# so it never lands in the shipped rootfs.
+log "restoring kernel modules"
+maybe_sudo mkdir -p "$RF/lib/modules"
+maybe_sudo cp -a "$MODULES_SAVE/." "$RF/lib/modules/"
+maybe_sudo rm -rf "$MODULES_SAVE"
+
+log "installing local apk cache from alpine-uboot tarball"
+maybe_sudo cp "$APK_DIR"/*.apk "$RF/var/cache/apk/"
+# Build an unsigned local repo index; apk add uses --allow-untrusted.
 maybe_sudo cp "$QEMU_STATIC" "$RF/usr/bin/qemu-aarch64-static"
-chroot_apk() { maybe_sudo chroot "$RF" /usr/bin/qemu-aarch64-static /sbin/apk "$@"; }
+maybe_sudo chroot "$RF" /usr/bin/qemu-aarch64-static /bin/sh -c \
+    'cd /var/cache/apk && apk index -o APKINDEX.tar.gz *.apk'
 
-log "installing packages from rootfs/apk-world.txt (chroot + qemu)"
-PKGS="$(tr '\n' ' ' < "$ROOT/rootfs/apk-world.txt")"
-chroot_apk add --no-cache $PKGS
+# The official minirootfs has NO /sbin/openrc and NO /etc/init.d, but its
+# inittab runs openrc. Install the minimum bootstrap from the local repo so
+# the first-boot service below can execute; everything else waits until boot.
+log "installing OpenRC bootstrap from local apk cache"
+maybe_sudo chroot "$RF" /usr/bin/qemu-aarch64-static /sbin/apk add \
+    --no-cache --allow-untrusted --repository /var/cache/apk openrc
+maybe_sudo rm -f "$RF/usr/bin/qemu-aarch64-static"
 
-log "applying rootfs overlay and root password"
-# The base rootfs files are root-owned (minirootfs tar extracted with sudo),
-# so every write into it must run as root too.
+log "applying rootfs overlay and root password (packages install on first boot)"
+maybe_sudo mkdir -p "$RF/usr/share/cd1000/overlay"
+maybe_sudo cp -a "$ROOT/rootfs/overlay/." "$RF/usr/share/cd1000/overlay/"
+maybe_sudo cp "$ROOT/rootfs/apk-world.txt" "$RF/usr/share/cd1000/apk-world.txt"
 maybe_sudo cp -a "$ROOT/rootfs/overlay/." "$RF/"
-maybe_sudo mkdir -p "$RF/etc/ssh/sshd_config.d"
 HASH="$(openssl passwd -6 alpine)"
-# plain text rewrite of /etc/shadow — no arm64 execution required
 maybe_sudo sed -i "s|^root:[^:]*:|root:${HASH}:|" "$RF/etc/shadow"
 
-log "building initramfs (busybox-static + real mke2fs + /init)"
-# busybox-static and e2fsprogs are already in apk-world.txt, so the installed
-# rootfs has everything we need. Copy the binaries out of $RF; resolve mke2fs's
-# shared libraries with `ldd` run under the same qemu chroot (it must see the
-# arm64 rootfs's linker + libs), then mirror them at identical paths in $IRD.
-maybe_sudo mkdir -p "$IRD/sbin" "$IRD/lib" "$IRD/usr/lib" "$IRD/etc"
-if [ -f "$RF/bin/busybox.static" ]; then
-    maybe_sudo cp "$RF/bin/busybox.static" "$IRD/bin/busybox"
-else
-    maybe_sudo cp "$RF/bin/busybox" "$IRD/bin/busybox"
-fi
-# busybox-static has NO mke2fs applet ("mke2fs: applet not found"), so the
-# first-boot formatting of p4 must use the real e2fsprogs binary.
-maybe_sudo cp "$RF/sbin/mke2fs" "$IRD/sbin/mke2fs"
-maybe_sudo cp "$RF/etc/mke2fs.conf" "$IRD/etc/mke2fs.conf" 2>/dev/null || :
-MKE2FS_LIBS="$(maybe_sudo chroot "$RF" /usr/bin/qemu-aarch64-static /bin/sh -c \
-    'ldd /sbin/mke2fs' | grep -oE '/[^ ]+' | sort -u || true)"
-for f in $MKE2FS_LIBS; do
-    maybe_sudo mkdir -p "$IRD$(dirname "$f")"
-    maybe_sudo cp "$RF$f" "$IRD$f"
+log "building initramfs (dynamic busybox + real mke2fs from local apks)"
+# busybox has no mke2fs applet, so the real e2fsprogs binary and its musl/e2fs
+# libraries are extracted straight from the apks into the initramfs.
+for pat in 'busybox-[0-9]*.apk' 'musl-[0-9]*.apk' 'e2fsprogs-[0-9]*.apk' \
+           'e2fsprogs-libs-*.apk' 'libcom_err-*.apk' 'libblkid-*.apk' 'libuuid-*.apk'; do
+    for a in "$APK_DIR"/$pat; do
+        [ -f "$a" ] || continue
+        tar -xzf "$a" -C "$EX"
+    done
 done
-# qemu was only needed to build; do not ship it inside the rootfs image.
-maybe_sudo rm -f "$RF/usr/bin/qemu-aarch64-static"
+[ -f "$EX/bin/busybox" ] || die "busybox not found in local apks"
+[ -f "$EX/sbin/mke2fs" ] || die "mke2fs not found in local apks"
+cp "$EX/bin/busybox" "$IRD/bin/busybox"
+cp "$EX/sbin/mke2fs" "$IRD/sbin/mke2fs"
+cp "$EX/etc/mke2fs.conf" "$IRD/etc/mke2fs.conf"
+cp -a "$EX/lib/." "$IRD/lib/"
+cp -a "$EX/usr/lib/." "$IRD/usr/lib/"
 cp "$ROOT/initramfs/init" "$IRD/init"
 
-# Files inside the images must be root-owned. Leave $BOOT alone until AFTER
-# the copies below: chowning it to root:root 0755 here makes the unprivileged
-# `cp` in CI fail with "Permission denied".
 maybe_sudo chown -R 0:0 "$RF" "$IRD"
-maybe_sudo chmod 0755 "$IRD/init" "$IRD/bin/busybox"
-
+maybe_sudo chmod 0755 "$IRD/init" "$IRD/bin/busybox" "$IRD/sbin/mke2fs"
 ( cd "$IRD" && find . -print0 | cpio --null -o -H newc | gzip -9 > "$OUT_DIR/initramfs" )
 
 log "creating boot partition image ($BOOT_SIZE)"

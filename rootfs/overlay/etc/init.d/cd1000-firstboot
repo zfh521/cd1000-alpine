@@ -1,0 +1,39 @@
+#!/sbin/openrc-run
+name="CD1000 first-boot setup"
+description="Install bundled Alpine packages from /var/cache/apk on first boot"
+
+depend() {
+    need localmount
+}
+
+start() {
+    local marker=/etc/cd1000/packages-installed
+    [ -e "$marker" ] && return 0
+
+    local repo=/var/cache/apk
+    [ -f "$repo/APKINDEX.tar.gz" ] || {
+        eerror "missing $repo/APKINDEX.tar.gz"
+        return 1
+    }
+
+    einfo "installing bundled Alpine packages (first boot)"
+    local pkgs
+    pkgs="$(tr '\n' ' ' < /usr/share/cd1000/apk-world.txt)"
+    apk add --no-cache --allow-untrusted --repository "$repo" $pkgs || return 1
+
+    # apk may overwrite board config (inittab/network/sshd); restore ours.
+    if [ -d /usr/share/cd1000/overlay ]; then
+        cp -a /usr/share/cd1000/overlay/. /
+    fi
+
+    # Make the installed services visible in this boot too.
+    rc-update add networking default >/dev/null 2>&1 || true
+    rc-update add sshd default >/dev/null 2>&1 || true
+    rc-service networking start >/dev/null 2>&1 || true
+    rc-service sshd start >/dev/null 2>&1 || true
+
+    mkdir -p /etc/cd1000
+    : > "$marker"
+    einfo "first-boot setup complete"
+    return 0
+}

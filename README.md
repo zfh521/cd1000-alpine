@@ -92,8 +92,8 @@ CI 不产出 GPT 整盘镜像；`update.img` 由 `70-pack.sh` 在 runner 上直�
 Ubuntu runner 上：
 
 1. 安装交叉工具链、dtc、e2fsprogs、squashfs-tools、qemu-user-static、zstd 等（**不需要 `gptfdisk`**）；
-2. `40-rootfs.sh` 用 `chroot` + 拷进 rootfs 的 `qemu-aarch64-static` 原地装 arm64 包、生成 initramfs，**不调用 `docker run`**（构建不再需要 docker daemon）；`docker/setup-qemu-action` 仍保留用于注册 arm64 binfmt，但不是 chroot 路径的必要条件；
-3. `05-fetch-rootfs.sh` 作为**独立早期步骤**下载并校验 minirootfs——URL 404 / 校验失败立即报错，不用等内核编译；下载的 tarball 留在 `out/work/` 供后续复用；
+2. `40-rootfs.sh` 从 `alpine-uboot-3.25.0-aarch64.tar.gz` 的 `apks/` 生成本地仓库，拷进 rootfs 的 `/var/cache/apk`，只 chroot 装最小的 OpenRC 引导（minirootfs 自带 inittab 会调用 `/sbin/openrc`，但它本身不带 OpenRC），其余包由首启服务 `cd1000-firstboot` 在 p4 overlay 上安装；initramfs 直接解包本地 apk 取得 busybox/mke2fs 及依赖，**不调用 `docker run`**；
+3. `05-fetch-rootfs.sh` / `06-fetch-apks.sh` 作为**独立早期步骤**下载并校验 minirootfs 与 alpine-uboot apk 源（后者只保留 `apks/aarch64`，约 14 MB，并进 CI 缓存）——URL 404 / 校验失败立即报错，不用等内核编译；下载的 tarball 留在 `out/work/` 供后续复用；
 4. `./scripts/build.sh --ci`：按勾选结果复用/编译 U-Boot 与内核，构建 Alpine rootfs 与 initramfs、生成分区镜像；`60-package.sh` 收拢成 `out/package/` 分包 + `package-file` + 动态生成的 `parameter.txt`；`70-pack.sh` 调用 `tools/` 里的 `afptool` + `rkImageMaker` **直接封出 `out/update.img`**；
 5. 上传两个 Artifact：`cd1000-alpine-<sha>-update-img`（可刷 `update.img`，单独下载）和 `cd1000-alpine-<sha>`（稀疏分包压缩的 `cd1000-alpine.tar.zst` + 说明文件）。
 
