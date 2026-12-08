@@ -44,21 +44,21 @@
 
 	/* EVB ES7243 mic array is not populated on CD1000. */
 	/delete-node/ es7243-sound;
+	/* SPDIF codec is not wired; this EVB simple-card otherwise stays
+	 * permanently deferred ("asoc-simple-card: parse error").
+	 */
+	/delete-node/ spdif-sound;
 
 	reserved-memory {
 		#address-cells = <2>;
 		#size-cells = <2>;
 		ranges;
 
-		drm_logo: drm-logo@0 {
-			compatible = "rockchip,drm-logo";
-			reg = <0x0 0x0 0x0 0x0>;
-		};
-
-		drm_cubic_lut: drm-cubic-lut@0 {
-			compatible = "rockchip,drm-cubic-lut";
-			reg = <0x0 0x0 0x0 0x0>;
-		};
+		/* Zero-size drm-logo/drm-cubic-lut nodes from the EVB base made
+		 * the kernel log "failed to reserve memory ... base 0 size 0".
+		 * The splash is shown by U-Boot from p2, so no kernel reserved
+		 * region is needed here.
+		 */
 
 		ramoops: ramoops@7f000000 {
 			compatible = "ramoops";
@@ -173,27 +173,42 @@
 	 */
 	wireless_wlan: wireless-wlan {
 		compatible = "wlan-platdata";
-		/* Drop EVB3 leftovers not present in the factory DTB. */
-		/delete-property/ WIFI,reset_gpio;
+		/*
+		 * EVB base pins WIFI,reset-gpios = gpio3 PB2 and
+		 * WIFI,host_wake-gpios = gpio3 PB3. On CD1000 those are i2c6
+		 * SCL/SDA: requesting them as GPIO switches the mux away from
+		 * I2C and breaks ES7202 ("rk3x-i2c ... timeout" loop).
+		 * Wi-Fi reset is already driven by sdio_pwrseq on gpio1 PA6;
+		 * expose only host-wake on the factory gpio1 PA7.
+		 */
+		/delete-property/ WIFI,reset-gpios;
+		/delete-property/ WIFI,host_wake-gpios;
 		rockchip,grf = <&grf>;
-		wifi_chip_type = /bits/ 8 <0>;
+		/* Keep the EVB's string wifi_chip_type; /bits/8 <0> made the
+		 * driver log an empty chip type instead of the default. */
 		pinctrl-names = "default";
 		pinctrl-0 = <&wifi_host_wake_irq>;
-		WIFI,host_wake_irq = <&gpio1 RK_PA7 GPIO_ACTIVE_HIGH>;
+		WIFI,host_wake-gpios = <&gpio1 RK_PA7 GPIO_ACTIVE_HIGH>;
 		status = "okay";
 	};
 
 	wireless_bluetooth: wireless-bluetooth {
 		compatible = "bluetooth-platdata";
-		/* Drop EVB3 leftovers not present in the factory DTB. */
-		/delete-property/ bt_port;
-		/delete-property/ BT,wake_gpio;
-		uart_rts_gpios = <&gpio3 RK_PA2 GPIO_ACTIVE_LOW>;
+		/*
+		 * EVB BT reset/wake/wake_host also live on gpio3: PB0 is PCIe
+		 * reset and RGMII txd3, PA2 is RGMII rxd1. Use the factory
+		 * BT pins on gpio1 instead, and keep /dev/ttyS2 for rfkill.
+		 */
+		/delete-property/ BT,reset-gpios;
+		/delete-property/ BT,wake-gpios;
+		/delete-property/ BT,wake_host-gpios;
+		/delete-property/ uart_rts-gpios;
+		bt_port = "/dev/ttyS2";
 		pinctrl-names = "default", "rts_gpio";
 		pinctrl-0 = <&uart2m1_rtsn>;
 		pinctrl-1 = <&uart2m0_gpios>;
-		BT,reset_gpio = <&gpio1 RK_PC1 GPIO_ACTIVE_HIGH>;
-		BT,wake_host_irq = <&gpio1 RK_PC2 GPIO_ACTIVE_HIGH>;
+		BT,reset-gpios = <&gpio1 RK_PC1 GPIO_ACTIVE_HIGH>;
+		BT,wake_host-gpios = <&gpio1 RK_PC2 GPIO_ACTIVE_HIGH>;
 		status = "okay";
 	};
 
@@ -266,9 +281,6 @@
  * get_force_logo_property() looks it up unconditionally.
  */
 &display_subsystem {
-	memory-region = <&drm_logo>, <&drm_cubic_lut>;
-	memory-region-names = "drm-logo", "drm-cubic-lut";
-
 	route {
 		route_hdmi: route-hdmi {
 			status = "okay";
@@ -413,6 +425,16 @@
 		compatible = "ethernet-phy-ieee802.3-c22";
 		reg = <1>;
 	};
+};
+
+/*
+ * CD1000 has no PCIe device fitted. The EVB base enables pcie2x1 and its
+ * reset-gpios is gpio3 PB0, the same pin RGMII uses for txd3, so gmac1
+ * fails to apply its pinctrl. Disabling PCIe also removes the ~1 s link
+ * polling and the invalid prsnt-gpios / missing vpcie3v3 warnings.
+ */
+&pcie2x1 {
+	status = "disabled";
 };
 
 /*

@@ -93,8 +93,11 @@ maybe_sudo sed -i "s|^root:[^:]*:|root:${HASH}:|" "$RF/etc/shadow"
 log "building initramfs (dynamic busybox + real mke2fs from local apks)"
 # busybox has no mke2fs applet, so the real e2fsprogs binary and its musl/e2fs
 # libraries are extracted straight from the apks into the initramfs.
+# libeconf is required by libblkid.so.1 (mke2fs probes the block device);
+# omitting it makes the first-boot p4 format fail with a relocation error.
 for pat in 'busybox-[0-9]*.apk' 'musl-[0-9]*.apk' 'e2fsprogs-[0-9]*.apk' \
-           'e2fsprogs-libs-*.apk' 'libcom_err-*.apk' 'libblkid-*.apk' 'libuuid-*.apk'; do
+           'e2fsprogs-libs-*.apk' 'libcom_err-*.apk' 'libblkid-*.apk' \
+           'libuuid-*.apk' 'libeconf-*.apk'; do
     for a in "$APK_DIR"/$pat; do
         [ -f "$a" ] || continue
         tar -xzf "$a" -C "$EX"
