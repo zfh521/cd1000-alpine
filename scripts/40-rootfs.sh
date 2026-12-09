@@ -105,6 +105,10 @@ for pat in 'busybox-[0-9]*.apk' 'musl-[0-9]*.apk' 'e2fsprogs-[0-9]*.apk' \
 done
 [ -f "$EX/bin/busybox" ] || die "busybox not found in local apks"
 [ -f "$EX/sbin/mke2fs" ] || die "mke2fs not found in local apks"
+# libeconf.so is dlopened by libblkid when mke2fs probes p4; a missing apk
+# here would otherwise be skipped silently and break first boot at runtime.
+[ -n "$(find "$EX" -name 'libeconf.so*' -print -quit)" ] \
+    || die "libeconf.so not found in local apks (check $APK_DIR/libeconf-*.apk)"
 cp "$EX/bin/busybox" "$IRD/bin/busybox"
 cp "$EX/sbin/mke2fs" "$IRD/sbin/mke2fs"
 cp "$EX/etc/mke2fs.conf" "$IRD/etc/mke2fs.conf"

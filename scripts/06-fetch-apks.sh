@@ -15,11 +15,29 @@ load_manifest
 for t in curl sha256sum tar; do need "$t"; done
 
 APK_DIR="$WORK_DIR/apks/aarch64"
-if ls "$APK_DIR"/busybox-*.apk >/dev/null 2>&1 &&
-   ls "$APK_DIR"/e2fsprogs-*.apk >/dev/null 2>&1; then
+# A cache hit is only valid if it still carries every package the initramfs
+# extraction in 40-rootfs.sh depends on. Checking just busybox/e2fsprogs let
+# an incomplete cache (e.g. one saved before libeconf was needed) pass as a
+# hit, silently omitting libeconf from initramfs.
+REQUIRED_APKS=(
+    'busybox-[0-9]*.apk' 'musl-[0-9]*.apk' 'e2fsprogs-[0-9]*.apk'
+    'e2fsprogs-libs-*.apk' 'libcom_err-*.apk' 'libblkid-*.apk'
+    'libuuid-*.apk' 'libeconf-*.apk'
+)
+cache_ok=1
+for pat in "${REQUIRED_APKS[@]}"; do
+    if ! ls "$APK_DIR"/$pat >/dev/null 2>&1; then
+        log "local apk cache incomplete: missing $pat"
+        cache_ok=0
+        break
+    fi
+done
+if [ "$cache_ok" -eq 1 ]; then
     log "reusing local apk cache: $APK_DIR ($(ls -1 "$APK_DIR"/*.apk | wc -l | tr -d ' ') apks)"
     exit 0
 fi
+# Drop the partial cache so a fresh extraction is authoritative.
+rm -rf "$WORK_DIR/apks"
 
 UBOOT_IMAGE="alpine-uboot-${ALPINE_VERSION}-${ALPINE_ARCH}.tar.gz"
 UBOOT_URL="${ALPINE_UBOOT_URL:-https://dl-cdn.alpinelinux.org/alpine/v${ALPINE_BRANCH}/releases/${ALPINE_ARCH}/${UBOOT_IMAGE}}"
