@@ -1,1 +1,1 @@
-../init.d/cd1000-firstboot
+/etc/init.d/cd1000-firstboot
