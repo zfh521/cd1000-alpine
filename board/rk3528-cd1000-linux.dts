@@ -402,39 +402,22 @@
 	rockchip,default-sample-phase = <90>;
 };
 
-/* Second GMAC (factory: rgmii-rxid, PHY reset gpio4_18 active low). */
+/*
+ * CD1000 exposes only one RJ45 port: gmac0 @ ffbd0000 (RMII, integrated
+ * RK630 PHY). The factory DTB enables a second gmac @ ffbe0000 (RGMII to an
+ * external PHY), but that PHY/port is not populated on this board. Keeping
+ * it enabled creates a dead eth1 that never links. Disable it and its MDIO
+ * child; gmac0/eth0 is the single network interface.
+ */
 &gmac1 {
-	status = "okay";
-	phy-mode = "rgmii-rxid";
-	clock_in_out = "output";
-	snps,reset-gpio = <&gpio4 RK_PC2 GPIO_ACTIVE_LOW>;
-	snps,reset-active-low;
-	snps,reset-delays-us = <0 20000 100000>;
-	tx_delay = <0x30>;
-	pinctrl-names = "default";
-	pinctrl-0 = <&rgmii_miim
-		     &rgmii_tx_bus2
-		     &rgmii_rx_bus2
-		     &rgmii_rgmii_clk
-		     &rgmii_rgmii_bus>;
-	phy-handle = <&rgmii_phy>;
-};
-
-&mdio1 {
-	/* Factory DTB has the external RGMII PHY at MDIO address 0, not 1.
-	 * The node is named phy@1 in the stock source but its reg is 0x00;
-	 * using reg=<1> here makes gmac1 probe the wrong MDIO slot. */
-	rgmii_phy: phy@0 {
-		compatible = "ethernet-phy-ieee802.3-c22";
-		reg = <0>;
-	};
+	status = "disabled";
 };
 
 /*
- * CD1000 has no PCIe device fitted. The EVB base enables pcie2x1 and its
- * reset-gpios is gpio3 PB0, the same pin RGMII uses for txd3, so gmac1
- * fails to apply its pinctrl. Disabling PCIe also removes the ~1 s link
- * polling and the invalid prsnt-gpios / missing vpcie3v3 warnings.
+ * No PCIe device is fitted. The EVB base enables pcie2x1 with reset-gpios
+ * on gpio3 PB0; with gmac1 disabled there is no RGMII pinctrl clash, but
+ * keeping PCIe off also removes the ~1 s link polling and the invalid
+ * prsnt-gpios / missing vpcie3v3 warnings.
  */
 &pcie2x1 {
 	status = "disabled";
