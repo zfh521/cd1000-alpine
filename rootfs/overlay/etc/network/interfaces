@@ -3,3 +3,14 @@ iface lo inet loopback
 
 auto eth0
 iface eth0 inet dhcp
+
+# AIC8800D80 SDIO WiFi. cd1000-wireless loads the module and waits for
+# wlan0 to register before networking runs, so `auto wlan0` can actually
+# bring the link UP. Without WPA credentials the interface comes up but has
+# no IP: add the following under the wlan0 stanza to associate with an AP
+# (these are ifupdown-ng-wifi keywords, NOT wpa-conf/wpa-supplicant):
+#     wifi-ssid "YOUR_SSID"
+#     wifi-psk  "YOUR_PASSWORD"
+# or: wifi-config-path /etc/wpa_supplicant/wpa_supplicant.conf
+auto wlan0
+iface wlan0 inet dhcp

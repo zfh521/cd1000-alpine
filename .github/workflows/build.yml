@@ -52,10 +52,10 @@ jobs:
           # Used as the key for the small local apk repository cache.
           source sources/manifest.env
           echo "ALPINE_VER=$ALPINE_VERSION" >> "$GITHUB_ENV"
-          # Bind the apk cache to the pinned tarball URL/SHA256 and version.
-          # Without this, a fixed "-v1" key keeps reusing an old/incomplete
-          # apks/ directory even when manifest.env or the extract list changes.
-          APKS="$(sha256sum sources/manifest.env | cut -c1-16)"
+          # Bind the apk cache to the pinned tarball/version AND to the extra
+          # package list + resolver, so changing the Bluetooth stack forces a
+          # fresh repository build instead of reusing stale apks.
+          APKS="$(sha256sum sources/manifest.env sources/extra-apks.txt scripts/extra-apks-resolve.awk scripts/06-fetch-apks.sh | sha256sum | cut -c1-16)"
           echo "APKS_HASH=$APKS" >> "$GITHUB_ENV"
           echo "APKS_HASH=$APKS"
 
@@ -97,7 +97,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: out/work/apks
-          key: cd1000-apks-${{ env.ALPINE_VER }}-${{ env.APKS_HASH }}-v2
+          key: cd1000-apks-${{ env.ALPINE_VER }}-${{ env.APKS_HASH }}-v3
 
       # Fail fast: verify the minirootfs URL + checksum and extract the local
       # apk repository before spending 15 min compiling kernel/U-Boot. Both
@@ -113,7 +113,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: out/work/apks
-          key: cd1000-apks-${{ env.ALPINE_VER }}-${{ env.APKS_HASH }}-v2
+          key: cd1000-apks-${{ env.ALPINE_VER }}-${{ env.APKS_HASH }}-v3
 
       - name: Restore U-Boot artifacts from cache
         if: ${{ !inputs.build_uboot }}

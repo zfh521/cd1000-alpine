@@ -10,3 +10,11 @@ musl-utils
 openrc
 openssh
 wpa_supplicant
+bluez
+bluez-openrc
+dbus
+dbus-openrc
+bluez-alsa
+bluez-alsa-openrc
+bluez-alsa-utils
+alsa-utils

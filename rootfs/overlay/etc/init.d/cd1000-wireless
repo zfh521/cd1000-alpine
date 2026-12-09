@@ -4,7 +4,12 @@ description="Load out-of-tree AIC8800D80 SDIO WiFi and UART BT modules"
 
 depend() {
     need localmount
-    after cd1000-firstboot
+    # wlan0/hci0 are created asynchronously after insmod. Order us AHEAD of
+    # the services that consume them, so networking (ifup wlan0) and
+    # bluetoothd find the devices already registered. `before` targets that
+    # do not exist yet on the very first boot (their init scripts arrive with
+    # the firstboot apk install) are silently ignored by OpenRC.
+    before networking dbus bluetooth bluealsa
 }
 
 # All modules live in the read-only squashfs at a fixed kernel-release path.
@@ -39,6 +44,28 @@ start() {
             eerror "failed to load $m (see dmesg)"
         fi
     done
+
+    # insmod returns before the SDIO/serdev probe finishes: cfg80211 registers
+    # wlan0 and the BT HCI device a moment later. Wait (bounded) so the
+    # services ordered after us do not race with device registration. This is
+    # the fix for "wlan0 stays DOWN even though auto wlan0 is configured" --
+    # networking used to run while the device did not exist yet.
+    local i
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+        grep -q 'wlan0:' /proc/net/dev 2>/dev/null && break
+        sleep 1
+    done
+    if grep -q 'wlan0:' /proc/net/dev 2>/dev/null; then
+        einfo "wlan0 ready"
+    else
+        ewarn "wlan0 did not appear within 10s (check dmesg)"
+    fi
+    for i in 1 2 3 4 5; do
+        [ -d /sys/class/bluetooth/hci0 ] && break
+        sleep 1
+    done
+    [ -d /sys/class/bluetooth/hci0 ] && einfo "hci0 ready" \
+        || ewarn "hci0 did not appear within 5s (check dmesg)"
 }
 
 stop() {

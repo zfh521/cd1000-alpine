@@ -1,0 +1,19 @@
+# Extra packages fetched from the Alpine v3.25 repositories at build time and
+# added to the offline apk cache in /var/cache/apk. These are the top-level
+# Bluetooth stack packages; 06-fetch-apks.sh resolves their full dependency
+# closure from APKINDEX and downloads every required .apk, so the first-boot
+# `apk add` can satisfy all dependencies without network access.
+#
+# Do not list the base packages already shipped by alpine-uboot here (busybox,
+# musl, openrc, wpa_supplicant, ...); the resolver adds any dependency that is
+# missing automatically, and 06-fetch-apks.sh skips files already in the cache.
+#
+# Keep in sync with the Bluetooth packages in rootfs/apk-world.txt.
+bluez
+bluez-openrc
+dbus
+dbus-openrc
+bluez-alsa
+bluez-alsa-openrc
+bluez-alsa-utils
+alsa-utils
