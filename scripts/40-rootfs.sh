@@ -25,7 +25,10 @@ BOOT="$WORK_DIR/boot"
 EX="$WORK_DIR/initramfs-payload"
 APK_DIR="$WORK_DIR/apks/aarch64"
 MODULES_SAVE="$WORK_DIR/rootfs-modules-save"
-for d in "$RF" "$IRD" "$BOOT" "$EX" "$MODULES_SAVE"; do assert_in_work "$d"; done
+# 35-aic8800.sh installs kernel modules AND the AIC8800 firmware blobs into $RF
+# before this script resets it. Save both trees and restore them below.
+FIRMWARE_SAVE="$WORK_DIR/rootfs-firmware-save"
+for d in "$RF" "$IRD" "$BOOT" "$EX" "$MODULES_SAVE" "$FIRMWARE_SAVE"; do assert_in_work "$d"; done
 
 # Both scripts are idempotent: CI calls them early so a bad URL fails fast,
 # build.sh calls them again here for standalone invocations.
@@ -37,13 +40,17 @@ TARBALL="$WORK_DIR/$MINIROOTFS"
 [ -d "$APK_DIR" ] || die "local apk cache missing: $APK_DIR"
 [ -n "$(ls -1 "$APK_DIR"/*.apk 2>/dev/null)" ] || die "no .apk files in $APK_DIR"
 
-# 30-kernel.sh (or the CI kernel cache) installs /lib/modules into $RF. Save it
-# before resetting the staging directory, otherwise a kernel rebuild would lose
-# its modules in the final squashfs.
-maybe_sudo rm -rf "$MODULES_SAVE"
-maybe_sudo mkdir -p "$MODULES_SAVE"
+# 30-kernel.sh (or the CI kernel cache) installs /lib/modules into $RF, and
+# 35-aic8800.sh adds the out-of-tree modules plus the AIC8800 firmware blobs.
+# Save all of it before resetting the staging directory so none is lost from
+# the final squashfs.
+maybe_sudo rm -rf "$MODULES_SAVE" "$FIRMWARE_SAVE"
+maybe_sudo mkdir -p "$MODULES_SAVE" "$FIRMWARE_SAVE"
 if [ -d "$RF/lib/modules" ]; then
     maybe_sudo cp -a "$RF/lib/modules/." "$MODULES_SAVE/"
+fi
+if [ -d "$RF/lib/firmware" ]; then
+    maybe_sudo cp -a "$RF/lib/firmware/." "$FIRMWARE_SAVE/"
 fi
 
 maybe_sudo rm -rf "$RF" "$IRD" "$BOOT" "$EX"
@@ -54,10 +61,11 @@ maybe_sudo mkdir -p "$RF/lib/modules" "$RF/var/cache/apk"
 log "unpacking minirootfs into rootfs staging"
 maybe_sudo tar -xzf "$TARBALL" -C "$RF"
 
-log "restoring kernel modules"
-maybe_sudo mkdir -p "$RF/lib/modules"
+log "restoring kernel modules and AIC8800 firmware"
+maybe_sudo mkdir -p "$RF/lib/modules" "$RF/lib/firmware"
 maybe_sudo cp -a "$MODULES_SAVE/." "$RF/lib/modules/"
-maybe_sudo rm -rf "$MODULES_SAVE"
+maybe_sudo cp -a "$FIRMWARE_SAVE/." "$RF/lib/firmware/"
+maybe_sudo rm -rf "$MODULES_SAVE" "$FIRMWARE_SAVE"
 
 log "installing local apk cache from alpine-uboot tarball"
 # apk expands a local repository as <repo>/<arch>/APKINDEX.tar.gz, so keep the

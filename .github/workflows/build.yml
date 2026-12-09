@@ -41,7 +41,11 @@ jobs:
       - name: Compute cache-key fingerprints
         run: |
           UB="$(sha256sum sources/manifest.env configs/rk3528_defconfig scripts/20-uboot.sh patches/uboot/*.patch | sha256sum | cut -c1-16)"
-          KE="$(sha256sum sources/manifest.env board/rk3528-cd1000-linux.dts configs/kernel-6.12.69.config scripts/30-kernel.sh patches/kernel/*.patch | sha256sum | cut -c1-16)"
+          # The out-of-tree AIC8800 modules (35-aic8800.sh) are installed into
+          # lib/modules, which is part of the kernel cache. Bind their sources,
+          # firmware and build script into KE_HASH so any change forces a
+          # kernel/artifact rebuild instead of reusing stale cached ko files.
+          KE="$(sha256sum sources/manifest.env board/rk3528-cd1000-linux.dts configs/kernel-6.12.69.config scripts/30-kernel.sh scripts/35-aic8800.sh patches/kernel/*.patch drivers/aic8800/aic8800-sdio.tar.gz drivers/aic8800/firmware/* | sha256sum | cut -c1-16)"
           echo "UB_HASH=$UB" >> "$GITHUB_ENV"
           echo "KE_HASH=$KE" >> "$GITHUB_ENV"
           echo "UB_HASH=$UB  KE_HASH=$KE"
@@ -131,6 +135,7 @@ jobs:
             out/rk3528-cd1000-linux.dtb
             out/kernel-release.txt
             out/work/rootfs/lib/modules
+            out/work/rootfs/lib/firmware/aic8800_sdio
           key: cd1000-kernel-${{ env.KE_HASH }}-${{ github.run_id }}
           restore-keys: cd1000-kernel-${{ env.KE_HASH }}-
 
@@ -156,6 +161,7 @@ jobs:
             out/rk3528-cd1000-linux.dtb
             out/kernel-release.txt
             out/work/rootfs/lib/modules
+            out/work/rootfs/lib/firmware/aic8800_sdio
           key: cd1000-kernel-${{ env.KE_HASH }}-${{ github.run_id }}
 
       - name: Compress sub-images

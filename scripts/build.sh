@@ -98,6 +98,11 @@ else
     [ -d "$WORK_DIR/rootfs/lib/modules/$KREL" ] || die "cached modules missing at lib/modules/$KREL (cache miss?)"
 fi
 
+# Out-of-tree AIC8800 SDIO WiFi + UART BT modules and firmware. Runs for both
+# fresh and cached kernels: it builds the ko only when the kernel build tree is
+# present, but always (re)installs the firmware blobs into the rootfs staging.
+"$ROOT/scripts/35-aic8800.sh"
+
 "$ROOT/scripts/40-rootfs.sh"
 "$ROOT/scripts/60-package.sh"
 "$ROOT/scripts/70-pack.sh"

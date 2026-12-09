@@ -1,6 +1,4 @@
-# Modules loaded at boot (one per line).
-# aic8800_* are the vendor WiFi drivers from the Android BSP; they are not
-# part of the 6.12.69 upstream module tree, so leave them commented out
-# unless you supply them separately in /lib/modules/<kver>/.
-# aic8800_bsp
-# aic8800_fdrv
+# Kernel modules are loaded by the cd1000-wireless OpenRC service, which
+# insmods the out-of-tree AIC8800 drivers by absolute path in dependency order.
+# This file is intentionally left without entries: the old aic8800_bsp /
+# aic8800_fdrv names were from the Android vendor tree and do not exist here.

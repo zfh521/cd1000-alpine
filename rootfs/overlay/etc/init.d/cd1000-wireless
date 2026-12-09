@@ -1,0 +1,49 @@
+#!/sbin/openrc-run
+name="CD1000 AIC8800 WiFi + Bluetooth"
+description="Load out-of-tree AIC8800D80 SDIO WiFi and UART BT modules"
+
+depend() {
+    need localmount
+    after cd1000-firstboot
+}
+
+# All modules live in the read-only squashfs at a fixed kernel-release path.
+# busybox insmod is always present (no kmod dependency); load in dependency
+# order: BSP exports aicwf_sdio_* symbols used by the WLAN fdrv module.
+_moddir() {
+    printf '/lib/modules/%s/extra' "$(uname -r)"
+}
+
+start() {
+    local d; d="$(_moddir)"
+    local kdir; kdir="/lib/modules/$(uname -r)/kernel"
+
+    # hci_uart.ko exports h4_recv_buf() needed by hci_aic8800 (BT_HCIUART=m).
+    # Load it from the in-tree module path first.
+    local hu="$kdir/drivers/bluetooth/hci_uart.ko"
+    if [ -f "$hu" ] && ! grep -q '^hci_uart ' /proc/modules 2>/dev/null; then
+        insmod "$hu" && einfo "loaded hci_uart" || eerror "failed to load hci_uart"
+    fi
+
+    # Dependency order: BSP exports aicwf_sdio_* used by WLAN; BT last.
+    local m
+    for m in aic8800_sdio_bsp aic8800_sdio_wlan hci_aic8800; do
+        if grep -q "^${m} " /proc/modules 2>/dev/null; then
+            einfo "$m already loaded"
+            continue
+        fi
+        [ -f "$d/$m.ko" ] || { eerror "missing $d/$m.ko"; continue; }
+        if insmod "$d/$m.ko"; then
+            einfo "loaded $m"
+        else
+            eerror "failed to load $m (see dmesg)"
+        fi
+    done
+}
+
+stop() {
+    local m
+    for m in hci_aic8800 aic8800_sdio_wlan aic8800_sdio_bsp; do
+        rmmod "$m" 2>/dev/null && einfo "unloaded $m" || true
+    done
+}

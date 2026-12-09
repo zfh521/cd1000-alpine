@@ -192,24 +192,21 @@
 		status = "okay";
 	};
 
+	/*
+	 * bluetooth-platdata was the Android rfkill-bt binding: it claimed the
+	 * same BT reset/wake GPIOs (gpio1_17 / gpio1_18) that the new
+	 * hci_aic8800 serdev driver now owns via its enable-/host-wakeup-gpios.
+	 * Keeping both bound makes them fight over the GPIO direction/value.
+	 * The unifreq 6.12 RK3528 boards (rk3528-hlink-ht2 etc.) use ONLY the
+	 * serdev child node below. Disable rfkill-bt here; rfkill-wlan above is
+	 * kept (SDIO WiFi still needs it). Node body retained for reference.
+	 */
 	wireless_bluetooth: wireless-bluetooth {
 		compatible = "bluetooth-platdata";
-		/*
-		 * EVB BT reset/wake/wake_host also live on gpio3: PB0 is PCIe
-		 * reset and RGMII txd3, PA2 is RGMII rxd1. Use the factory
-		 * BT pins on gpio1 instead, and keep /dev/ttyS2 for rfkill.
-		 */
-		/delete-property/ BT,reset-gpios;
-		/delete-property/ BT,wake-gpios;
-		/delete-property/ BT,wake_host-gpios;
-		/delete-property/ uart_rts-gpios;
 		bt_port = "/dev/ttyS2";
-		pinctrl-names = "default", "rts_gpio";
-		pinctrl-0 = <&uart2m1_rtsn>;
-		pinctrl-1 = <&uart2m0_gpios>;
 		BT,reset-gpios = <&gpio1 RK_PC1 GPIO_ACTIVE_HIGH>;
 		BT,wake_host-gpios = <&gpio1 RK_PC2 GPIO_ACTIVE_HIGH>;
-		status = "okay";
+		status = "disabled";
 	};
 
 	/* Factory headset card: ES7202 PDM ADC capture + jack key detect. */
@@ -379,11 +376,26 @@
 	};
 };
 
-/* Bluetooth: UART2 mux1 on gpio1, reset gpio1_17, wake gpio1_18. */
+/*
+ * Bluetooth: UART2 mux1 on gpio1. AIC8800D80 BT is an H4 HCI stream with
+ * hardware flow control (CTS/RTS), so both ctsn and rtsn are required.
+ * The hci_aic8800 serdev child owns the BT control GPIOs:
+ *   enable (BT_REG_ON)   gpio1_17 = RK_PC1  (factory BT reset)
+ *   host-wakeup (irq)    gpio1_18 = RK_PC2  (factory BT wake_host)
+ * CD1000 has no device-wakeup line, so that property is intentionally absent.
+ */
 &uart2 {
 	status = "okay";
 	pinctrl-names = "default";
-	pinctrl-0 = <&uart2m1_xfer &uart2m1_ctsn>;
+	pinctrl-0 = <&uart2m1_xfer &uart2m1_ctsn &uart2m1_rtsn>;
+
+	bluetooth {
+		compatible = "aic,aic8800-bt";
+		max-speed = <1500000>;
+		enable-gpios = <&gpio1 RK_PC1 GPIO_ACTIVE_HIGH>;
+		host-wakeup-gpios = <&gpio1 RK_PC2 GPIO_ACTIVE_HIGH>;
+		post-power-on-delay-ms = <100>;
+	};
 };
 
 /* SDIO Wi-Fi on sdio0 (gpio1 pins), with the board's pwrseq. */
