@@ -421,9 +421,12 @@
 };
 
 &mdio1 {
-	rgmii_phy: phy@1 {
+	/* Factory DTB has the external RGMII PHY at MDIO address 0, not 1.
+	 * The node is named phy@1 in the stock source but its reg is 0x00;
+	 * using reg=<1> here makes gmac1 probe the wrong MDIO slot. */
+	rgmii_phy: phy@0 {
 		compatible = "ethernet-phy-ieee802.3-c22";
-		reg = <1>;
+		reg = <0>;
 	};
 };
 
