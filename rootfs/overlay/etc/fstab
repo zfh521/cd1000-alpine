@@ -1,3 +1,9 @@
-# CD1000 standalone Alpine: root is mounted by initramfs (switch_root),
-# so nothing needs to be mounted here. There is no separate /data partition.
+# CD1000 standalone Alpine: / and /dev are set up by the initramfs before
+# switch_root, but /proc and /sys mounts can be lost across switch_root when
+# the matching mountpoints do not exist in the new root. Declare them here so
+# the OpenRC sysfs/procfs services (linked into sysinit) restore them with the
+# standard nodev/noexec/nosuid options. Both services are idempotent: they
+# skip the mount if /proc or /sys is already mounted.
+proc    /proc   proc    defaults,nosuid,nodev,noexec  0 0
+sysfs   /sys    sysfs   defaults,nosuid,nodev,noexec  0 0
 tmpfs   /tmp    tmpfs   defaults,nosuid,nodev,mode=1777  0 0
