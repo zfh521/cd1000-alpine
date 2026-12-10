@@ -415,21 +415,48 @@
 };
 
 /*
- * CD1000 exposes only one RJ45 port: gmac0 @ ffbd0000 (RMII, integrated
- * RK630 PHY). The factory DTB enables a second gmac @ ffbe0000 (RGMII to an
- * external PHY), but that PHY/port is not populated on this board. Keeping
- * it enabled creates a dead eth1 that never links. Disable it and its MDIO
- * child; gmac0/eth0 is the single network interface.
+ * Gigabit port: gmac1 @ ffbe0000, RGMII to an external PHY.  This is the
+ * factory configuration (cd1000_boot.dts) and the only 1000M-capable MAC
+ * on the board.  gmac0 @ ffbd0000 is the SoC's integrated RK630 Fast
+ * Ethernet PHY on RMII (PHY_BASIC_FEATURES = 10/100 only), so eth0 is
+ * permanently limited to 100 Mbps -- that is not a negotiation failure.
+ *
+ * The factory MDIO node is named phy@1 but its reg is 0x00.  Probing
+ * address 1 makes stmmac read the wrong PHY slot; keep reg = <0>.
+ * The earlier "eth1 never links" observation came from the build that
+ * still used reg = <1>; the address fix (8f0b9a5) was never reflashed
+ * before gmac1 was disabled, so the "no PHY populated" conclusion was
+ * never actually verified on hardware.  Restore and check on the board.
  */
 &gmac1 {
-	status = "disabled";
+	status = "okay";
+	phy-mode = "rgmii-rxid";
+	clock_in_out = "output";
+	snps,reset-gpio = <&gpio4 RK_PC2 GPIO_ACTIVE_LOW>;
+	snps,reset-active-low;
+	snps,reset-delays-us = <0 20000 100000>;
+	tx_delay = <0x30>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&rgmii_miim
+		     &rgmii_tx_bus2
+		     &rgmii_rx_bus2
+		     &rgmii_rgmii_clk
+		     &rgmii_rgmii_bus>;
+	phy-handle = <&rgmii_phy>;
+};
+
+&mdio1 {
+	rgmii_phy: phy@0 {
+		compatible = "ethernet-phy-ieee802.3-c22";
+		reg = <0>;
+	};
 };
 
 /*
- * No PCIe device is fitted. The EVB base enables pcie2x1 with reset-gpios
- * on gpio3 PB0; with gmac1 disabled there is no RGMII pinctrl clash, but
- * keeping PCIe off also removes the ~1 s link polling and the invalid
- * prsnt-gpios / missing vpcie3v3 warnings.
+ * No PCIe device is fitted.  Its EVB reset-gpio is gpio3 PB0, which the
+ * RGMII bus also uses for txd3, so pcie2x1 must stay disabled or gmac1
+ * cannot claim its pinctrl.  Keeping PCIe off also removes the ~1 s link
+ * polling and the invalid prsnt-gpios / missing vpcie3v3 warnings.
  */
 &pcie2x1 {
 	status = "disabled";
