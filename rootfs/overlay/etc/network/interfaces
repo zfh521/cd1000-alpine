@@ -4,13 +4,16 @@ iface lo inet loopback
 auto eth0
 iface eth0 inet dhcp
 
-# AIC8800D80 SDIO WiFi. cd1000-wireless loads the module and waits for
-# wlan0 to register before networking runs, so `auto wlan0` can actually
-# bring the link UP. Without WPA credentials the interface comes up but has
-# no IP: add the following under the wlan0 stanza to associate with an AP
-# (these are ifupdown-ng-wifi keywords, NOT wpa-conf/wpa-supplicant):
+# AIC8800D80 SDIO WiFi. wlan0 is intentionally NOT `auto`: the SDIO driver
+# registers it asynchronously after insmod, and a plain `auto` would make the
+# networking service ifup (and run DHCP on) an interface that does not exist
+# yet. cd1000-wifi-ready (started in the background by cd1000-wireless) waits
+# for the device and brings it up instead -- this minimal rootfs has no udev,
+# so `allow-hotplug wlan0` would never fire.
+# Without WPA credentials the interface comes up but has no IP: add the
+# following under the wlan0 stanza to associate with an AP (ifupdown-ng-wifi
+# keywords, NOT wpa-conf/wpa-supplicant):
 #     wifi-ssid "YOUR_SSID"
 #     wifi-psk  "YOUR_PASSWORD"
 # or: wifi-config-path /etc/wpa_supplicant/wpa_supplicant.conf
-auto wlan0
 iface wlan0 inet dhcp

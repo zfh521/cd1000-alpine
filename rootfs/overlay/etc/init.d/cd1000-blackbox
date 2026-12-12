@@ -1,0 +1,41 @@
+#!/sbin/openrc-run
+# Periodic kernel-log state snapshot, consumed from console-ramoops after a
+# watchdog/power reset. Lives in the vendor layer like the other cd1000 services.
+name="CD1000 crash blackbox"
+description="Log DVFS/thermal/watchdog state to kmsg for hang diagnosis"
+
+pidfile="/run/cd1000-blackbox.pid"
+daemon=/usr/local/sbin/cd1000-blackbox
+
+depend() {
+    need localmount
+    # Start before the package installer so even a first-boot hang is covered.
+    before cd1000-firstboot
+}
+
+start() {
+    ebegin "Starting crash blackbox (kmsg heartbeat)"
+    start-stop-daemon --start --quiet --background --make-pidfile \
+        --pidfile "$pidfile" --exec /bin/sh -- "$daemon"
+    eend $?
+}
+
+stop() {
+    ebegin "Stopping crash blackbox"
+    start-stop-daemon --stop --quiet --pidfile "$pidfile" --exec /bin/sh
+    eend $?
+}
+
+status() {
+    # BusyBox start-stop-daemon has no --status action; check the recorded PID.
+    if [ -f "$pidfile" ]; then
+        local pid
+        pid=$(cat "$pidfile" 2>/dev/null)
+        if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+            einfo "status: started ($pid)"
+            return 0
+        fi
+    fi
+    einfo "status: stopped"
+    return 3
+}

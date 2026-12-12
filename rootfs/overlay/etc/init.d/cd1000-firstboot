@@ -4,10 +4,9 @@ description="Install bundled Alpine packages from /var/cache/apk on first boot"
 
 depend() {
     need localmount
-    # The wireless modules must be loaded (and wlan0/hci0 registered) before
-    # we start networking and the Bluetooth stack. cd1000-firstboot is the
-    # service that starts those daemons on the very first boot, when their
-    # init scripts do not exist in the squashfs yet.
+    # Only the insmod step must precede us so the SDIO/serdev probes start.
+    # wlan0/hci0 readiness and the Bluetooth stack are handled off the boot
+    # critical path by cd1000-wifi-ready (background job from cd1000-wireless).
     after cd1000-wireless
 }
 
@@ -36,20 +35,22 @@ start() {
         cp -a /usr/share/cd1000/overlay/. /
     fi
 
-    # Make the installed services visible in this boot too. Their init scripts
-    # only exist now (installed above), so OpenRC could not have added them to
-    # the runlevel when it started: do it explicitly and start them by hand.
+    # networking/sshd init scripts come from apks that were not installed when
+    # OpenRC ran the default runlevel, so their runlevel links were dangling
+    # and got skipped. Bring both up by hand now so this very first boot is
+    # reachable over the network. On later boots the links resolve normally.
     local s
-    for s in networking sshd dbus bluetooth bluealsa; do
+    for s in networking sshd; do
         rc-update add "$s" default >/dev/null 2>&1 || true
-    done
-    rc-service networking start >/dev/null 2>&1 || true
-    rc-service sshd start >/dev/null 2>&1 || true
-    # Bluetooth needs dbus first, then bluetoothd, then the bluealsa A2DP/HFP
-    # profile. hci0 already exists because cd1000-wireless ran before us.
-    for s in dbus bluetooth bluealsa; do
         rc-service "$s" start >/dev/null 2>&1 || true
     done
+
+    # The Bluetooth stack (dbus/bluetooth/bluealsa) is deliberately NOT
+    # registered in `default` nor started here: hci0 only appears after the
+    # serdev probe, and bluetoothd must see it at startup. cd1000-wifi-ready
+    # waits for this marker AND hci0 in the background, then starts
+    # dbus -> bluetooth -> bluealsa in order. Registering them in `default`
+    # would race the HCI probe on every subsequent boot too.
 
     mkdir -p /etc/cd1000
     : > "$marker"

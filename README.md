@@ -109,7 +109,38 @@ CI 不依赖设备、不依赖任何私有镜像或私有打包服务；全部�
 
 ## 硬件 watchdog
 
-DTS 里 `&wdt { status = "okay"; }` 启用了 DesignWare  watchdog（`watchdog@ffac0000`），内核配置 `CONFIG_WATCHDOG/CORE/DW_WATCHDOG/HANDLE_BOOT_ENABLED=y`。**用户态喂狗**由 vendor 层的 OpenRC 服务 `cd1000-watchdog`（`default` runlevel）承担：启动后开 `/dev/watchdog`（回退 `/dev/watchdog0`），用 busybox `watchdog -F -T 10` 每 10 秒喂一次；用户态卡死则心跳停止，硬件复位整机。`CONFIG_WATCHDOG_HANDLE_BOOT_ENABLED=y` 负责在内核接管到服务启动之间兜住 bootloader 遗留的狗。服务脚本在 `rootfs/overlay/etc/init.d/`，随 overlay 一起进 vendor.img，p3 保持原样。真机验证：`rc-service cd1000-watchdog status`、`cat /sys/class/watchdog/watchdog0/state` 应为 `active`。
+DTS 里 `&wdt { status = "okay"; }` 启用了 DesignWare watchdog（`watchdog@ffac0000`），内核配置 `CONFIG_WATCHDOG/CORE/DW_WATCHDOG/HANDLE_BOOT_ENABLED=y`。**用户态喂狗**由 vendor 层的 OpenRC 服务 `cd1000-watchdog`（`default` runlevel）承担：启动后开 `/dev/watchdog`（回退 `/dev/watchdog0`），用 busybox `watchdog -F -T 60 -t 10` 每 10 秒喂一次、**硬件超时 60 秒**；用户态卡死则心跳停止，硬件复位整机。
+
+超时从 10s 放宽到 60s 是为了让内核先把 panic 写进 pstore：`watchdog_thresh=10` 下 hardlockup 检测约需 20s，panic 写 `kmsg_dump()`，再 `panic=10` 重启——如果硬件狗 10s 就复位，会抢在 panic 之前，导致永远只有 `console-ramoops-0` 而没有 `dmesg-ramoops-*`。`CONFIG_WATCHDOG_HANDLE_BOOT_ENABLED=y` 负责在内核接管到服务启动之间兜住 bootloader 遗留的狗。服务脚本在 `rootfs/overlay/etc/init.d/`，随 overlay 一起进 vendor.img，p3 保持原样。真机验证：`rc-service cd1000-watchdog status`、`cat /sys/class/watchdog/watchdog0/state` 应为 `active`；`timeout` 应为 60。
+
+注意本 SoC 的 dw_wdt `options=0x8380`，`pretimeout` 只读且为 0，**不支持 pretimeout-panic**，所以不能用"狗超时前先 panic"的方案，只能靠加长超时给内核检测留时间。
+
+## 启动速度：无线/蓝牙延迟就绪
+
+inittab 用 `::wait:/sbin/openrc default`，会等 default 里所有服务 `start()` 返回后才起 getty，所以体感启动时间取决于最慢的服务。原先 `cd1000-wireless` 在 `start()` 里最多阻塞 **15 秒**（轮询等 wlan0 10s + 等 hci0 5s），每次开机都吃满。
+
+现在改为**分层就绪**：
+
+- `cd1000-wireless` 只负责 `insmod`（毫秒级）并拉起后台脚本 `cd1000-wifi-ready`，`start()` 立即返回 → getty 不再被 SDIO/serdev 探测延迟挡住。
+- `cd1000-wifi-ready`（`/usr/local/sbin/`，vendor 层）在后台依次：等 firstboot 装包完成的 marker → 等 wlan0 出现后 `ifup wlan0` → 等 hci0 出现后按 `dbus → bluetooth → bluealsa` 启动蓝牙栈。所有等待都有界（各 30s 上限），跑完即退出。
+- `network/interfaces` 里 wlan0 去掉了 `auto`（改由脚本显式 `ifup`）；蓝牙服务不再注册进 `default` runlevel（改由脚本在 hci0 就绪后拉起，避免 bluetoothd 在设备注册前启动而扫不到 hci0）。
+- 之所以用后台轮询而不是 `allow-hotplug`：本系统是无 udev 的精简 Alpine，没有 udev 规则把 net uevent 转成 `ifup`，`allow-hotplug` 不会触发。轮询实现了同样的"设备出现才动作"，且不增加守护进程。
+
+`cd1000-watchdog`、`networking`(eth0)、`sshd` 保留在 default 且不被延迟——远程访问与硬件喂狗要尽早可用。真机验证项见 KNOWN-ISSUES §8 的 4c。
+
+## 周期性冻结：现场抓取与二分定位
+
+设备曾出现每 57s 倍数（113s / 171s）的周期性死机，重启后 `/sys/fs/pstore/` 只有 `console-ramoops-0`、没有 `dmesg-ramoops-*`。根因不是 ramoops 配置：record 区已分配，只是上次重启**没走 kernel panic**（硬件 watchdog 或掉电直接复位），内核没机会调用 `kmsg_dump()`。
+
+三层抓取能力已补进构建（都在 vendor / boot，不动 p3）：
+
+1. **hardlockup → panic**：内核开 `CONFIG_HARDLOCKUP_DETECTOR=y` + `HARDLOCKUP_DETECTOR_PREFER_BUDDY=y` + `BOOTPARAM_HARDLOCKUP_PANIC=y`。本 SoC 打印 `NMI not fully supported`，perf/NMI 模式不可用；buddy 模式靠相邻 CPU 的 hrtimer 计数器互查，不需要 NMI（已确认 4 个 CPU 都 online）。命令行加 `hardlockup_panic=1`，配合 `panic=10` 重启。
+2. **手动验证链路**：命令行加 `sysrq_always_enabled=1`（原来 `MAGIC_SYSRQ_DEFAULT_ENABLE=0` 导致 `kernel.sysrq=0`）。冻结可复现时 `echo c > /proc/sysrq-trigger`，重启后应出现带调用栈的 `dmesg-ramoops-0`，用以确认 pstore 链路本身是通的。
+3. **黑匣子心跳**：`cd1000-blackbox`（`default` runlevel）每 10s 把 `uptime / CPU 频点+gov / GPU devfreq / 温度 / wlan0 / watchdog timeleft` 写进 `/dev/kmsg`。`console-ramoops-0` 镜像 printk，所以即使硬件复位也能看到**冻结前最后一行状态**，并带 `diag=` 启动项标记。
+
+`extlinux.conf` 另加诊断启动项 `nodvfs`（命令行 `cpufreq.off=1 cd1000.diag=nodvfs`）：开机在 `boot:` 提示时输入 `nodvfs` 可完全关闭 CPU DVFS。若该模式下冻结消失，基本锁定 OPP/DVFS 问题。
+
+已排除的假设（真机证据，2026-12-13）：**CPUIdle 深度休眠**（`current_driver=none`）、**温控 trip 触发**（thermal_zone0 无任何 trip_point，cooling_device cur=0/8）、**cron 定时服务**（`/etc/periodic/*` 全空）。仍存活的嫌疑：DVFS/DDR（实测 CPU 10s 内 1.608→2.016GHz 跳变）、SDIO runtime PM（`ffbf0000.mmc` 累计 suspended 223s / active 3.5s，WiFi 省电 on）、DHCP 租约更新（57s 节拍可疑）。
 
 ## 刷机
 

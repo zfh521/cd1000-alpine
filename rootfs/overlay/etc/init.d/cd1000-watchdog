@@ -13,8 +13,12 @@
 name="CD1000 hardware watchdog"
 description="Feed /dev/watchdog so a userspace lockup forces a hardware reset"
 
-# Heartbeat must be well inside the hardware timeout. The DTS sets no
-# timeout-sec, so dw_wdt uses its driver default (>= 30s); 10s is safe.
+# -T is the HARDWARE TIMEOUT, -t is how often we ping it. Keep the ping at 10s
+# but give the kernel ~60s to react before the SoC is reset: with
+# watchdog_thresh=10 a hardlockup needs ~20s to be detected, then panic
+# writes kmsg_dump into ramoops, then kernel.panic=10 reboots. A 10s hardware
+# timeout used to win that race and reset before any pstore record was made.
+WATCHDOG_TIMEOUT=60
 HEARTBEAT=10
 pidfile="/run/cd1000-watchdog.pid"
 
@@ -39,12 +43,13 @@ start() {
         eerror "no writable watchdog device (/dev/watchdog, /dev/watchdog0)"
         return 1
     }
-    ebegin "Feeding hardware watchdog $dev every ${HEARTBEAT}s"
+    ebegin "Feeding hardware watchdog $dev every ${HEARTBEAT}s (timeout ${WATCHDOG_TIMEOUT}s)"
     # -F keeps busybox in the foreground so start-stop-daemon can background
     # it and track the exact PID in $pidfile for a clean stop.
+    # -T = hardware timeout (reboot deadline), -t = ping interval.
     start-stop-daemon --start --quiet --background --make-pidfile \
         --pidfile "$pidfile" --exec /bin/busybox \
-        -- watchdog -F -T "$HEARTBEAT" "$dev"
+        -- watchdog -F -T "$WATCHDOG_TIMEOUT" -t "$HEARTBEAT" "$dev"
     eend $?
 }
 
@@ -55,13 +60,14 @@ stop() {
 }
 
 status() {
-    # Explicit status: the service has no `command=` variable (we launch
-    # busybox with an applet argument), so rely on the pidfile instead of
-    # OpenRC's default command-based detection.
-    if [ -f "$pidfile" ] && start-stop-daemon --status --pidfile "$pidfile" \
-        --exec /bin/busybox >/dev/null 2>&1; then
-        einfo "status: started ($(cat "$pidfile"))"
-        return 0
+    # BusyBox start-stop-daemon has no --status action; check the recorded PID.
+    if [ -f "$pidfile" ]; then
+        local pid
+        pid=$(cat "$pidfile" 2>/dev/null)
+        if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+            einfo "status: started ($pid)"
+            return 0
+        fi
     fi
     einfo "status: stopped"
     return 3

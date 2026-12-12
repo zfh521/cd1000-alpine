@@ -1,0 +1,37 @@
+#!/bin/sh
+# Crash blackbox for the periodic-freeze investigation.
+#
+# pstore/ramoops mirrors printk into /sys/fs/pstore/console-ramoops-0. If a
+# hard lockup wedges the SoC and only the external watchdog resets it, no
+# kmsg_dump() happens and no dmesg-ramoops record is created -- but the console
+# mirror still survives. Writing one compact state line every INTERVAL seconds
+# therefore tells us *when* the system stopped and *what state* it was in.
+
+INTERVAL=10
+
+log() {
+    printf '<6>[CD1000-BB] %s\n' "$*" > /dev/kmsg 2>/dev/null || true
+}
+
+# Record which boot entry was used, so a "nodvfs" run can be told apart from
+# a normal run purely from the pstore dump.
+diag=''
+for p in $(cat /proc/cmdline 2>/dev/null); do
+    case "$p" in
+        cd1000.diag=*) diag=${p#cd1000.diag=} ;;
+    esac
+done
+log "start diag=${diag:-none} interval=${INTERVAL}s"
+
+while :; do
+    up=$(cut -d' ' -f1 /proc/uptime 2>/dev/null)
+    cpu=$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq 2>/dev/null)
+    gov=$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null)
+    gpu=$(cat /sys/class/devfreq/ff700000.gpu/cur_freq 2>/dev/null)
+    ggov=$(cat /sys/class/devfreq/ff700000.gpu/governor 2>/dev/null)
+    temp=$(cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null)
+    wlan=$(grep -c 'wlan0:' /proc/net/dev 2>/dev/null)
+    wdt=$(cat /sys/class/watchdog/watchdog0/timeleft 2>/dev/null)
+    log "up=${up} cpu=${cpu} gov=${gov} gpu=${gpu}/${ggov} temp=${temp} wlan0=${wlan} wdt=${wdt}"
+    sleep "$INTERVAL"
+done

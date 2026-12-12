@@ -1,0 +1,68 @@
+#!/bin/sh
+# Bring AIC8800 wlan0 up and start the Bluetooth stack once their devices
+# have actually registered. Launched in the background by cd1000-wireless so
+# that "openrc default" returns immediately and getty is not blocked.
+#
+# Why polling instead of udev/allow-hotplug: this minimal rootfs has no
+# eudev, so there is nothing to turn a kernel "net add" uevent into an ifup.
+# A bounded poll here gives the same "act when the device appears" result
+# without adding a daemon, and never blocks the boot chain.
+#
+# All waits are bounded; nothing here can spin forever.
+
+MAX_TICKS=60            # 60 * 0.5s = 30s per device
+TICK=0.5
+FIRSTBOOT_MARKER=/etc/cd1000/packages-installed
+
+log() { logger -t cd1000-wifi-ready "$*" 2>/dev/null || true; }
+
+# ifup (ifupdown-ng) and the BlueZ init scripts only exist after firstboot has
+# installed the apks. On later boots the marker is already present so this
+# returns at once. Wait BEFORE touching wlan0/hci0 to avoid a first-boot race.
+i=0
+while [ ! -e "$FIRSTBOOT_MARKER" ] && [ "$i" -lt "$MAX_TICKS" ]; do
+    sleep "$TICK"
+    i=$((i + 1))
+done
+if [ ! -e "$FIRSTBOOT_MARKER" ]; then
+    log "firstboot marker missing; aborting device bring-up"
+    exit 1
+fi
+
+# --- wlan0 -----------------------------------------------------------------
+# ifupdown-ng has no udev here, so `allow-hotplug wlan0` would never fire.
+# Wait for the SDIO driver to register wlan0, then bring it up explicitly.
+# With no WPA credentials it comes up without an IP -- but in the background,
+# not holding up the console.
+i=0
+while ! grep -q 'wlan0:' /proc/net/dev 2>/dev/null && [ "$i" -lt "$MAX_TICKS" ]; do
+    sleep "$TICK"
+    i=$((i + 1))
+done
+if grep -q 'wlan0:' /proc/net/dev 2>/dev/null; then
+    ifup wlan0 >/dev/null 2>&1 \
+        && log "wlan0 brought up" \
+        || log "ifup wlan0 failed (no WPA credentials?)"
+else
+    log "wlan0 did not register within 30s"
+fi
+
+# --- hci0 / Bluetooth ------------------------------------------------------
+# bluetoothd enumerates HCI devices at startup, so hci0 must exist before the
+# stack is started. Wait for the serdev probe to create hci0, then start the
+# stack in dependency order. These services are intentionally NOT in the
+# default runlevel (they are started here) to avoid racing the HCI probe.
+i=0
+while [ ! -d /sys/class/bluetooth/hci0 ] && [ "$i" -lt "$MAX_TICKS" ]; do
+    sleep "$TICK"
+    i=$((i + 1))
+done
+if [ -d /sys/class/bluetooth/hci0 ]; then
+    for svc in dbus bluetooth bluealsa; do
+        rc-service "$svc" start >/dev/null 2>&1 \
+            && log "started $svc" \
+            || log "failed to start $svc"
+    done
+else
+    log "hci0 did not register within 30s"
+fi

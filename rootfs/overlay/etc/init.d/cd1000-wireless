@@ -4,12 +4,13 @@ description="Load out-of-tree AIC8800D80 SDIO WiFi and UART BT modules"
 
 depend() {
     need localmount
-    # wlan0/hci0 are created asynchronously after insmod. Order us AHEAD of
-    # the services that consume them, so networking (ifup wlan0) and
-    # bluetoothd find the devices already registered. `before` targets that
-    # do not exist yet on the very first boot (their init scripts arrive with
-    # the firstboot apk install) are silently ignored by OpenRC.
-    before networking dbus bluetooth bluealsa
+    # insmod only: load the modules early so the SDIO/serdev probes start.
+    # Device readiness (wlan0 ifup, Bluetooth stack) is handled off the boot
+    # critical path by /usr/local/sbin/cd1000-wifi-ready, started in the
+    # background below. Keeping `before networking` preserves module ordering;
+    # the previous "wait up to 15s here" is gone so `openrc default` returns
+    # immediately and getty is not blocked by SDIO probe latency.
+    before networking
 }
 
 # All modules live in the read-only squashfs at a fixed kernel-release path.
@@ -45,30 +46,25 @@ start() {
         fi
     done
 
-    # insmod returns before the SDIO/serdev probe finishes: cfg80211 registers
-    # wlan0 and the BT HCI device a moment later. Wait (bounded) so the
-    # services ordered after us do not race with device registration. This is
-    # the fix for "wlan0 stays DOWN even though auto wlan0 is configured" --
-    # networking used to run while the device did not exist yet.
-    local i
-    for i in 1 2 3 4 5 6 7 8 9 10; do
-        grep -q 'wlan0:' /proc/net/dev 2>/dev/null && break
-        sleep 1
-    done
-    if grep -q 'wlan0:' /proc/net/dev 2>/dev/null; then
-        einfo "wlan0 ready"
+    # Device registration is asynchronous: cfg80211 registers wlan0 and the
+    # HCI device shortly after insmod. Do NOT wait here -- the old bounded
+    # sleeps (10s for wlan0 + 5s for hci0) ran inside `openrc default`, so
+    # every boot was held for up to 15s before getty could start. Hand the
+    # waiting plus wlan0 ifup / Bluetooth startup to a detached background
+    # job instead; this service now returns in milliseconds.
+    local ready=/usr/local/sbin/cd1000-wifi-ready
+    if [ -x "$ready" ]; then
+        start-stop-daemon --start --quiet --background --make-pidfile \
+            --pidfile /run/cd1000-wifi-ready.pid --exec /bin/sh -- "$ready"
+        einfo "device bring-up delegated to background (cd1000-wifi-ready)"
     else
-        ewarn "wlan0 did not appear within 10s (check dmesg)"
+        ewarn "missing $ready; wlan0/hci0 will not be brought up"
     fi
-    for i in 1 2 3 4 5; do
-        [ -d /sys/class/bluetooth/hci0 ] && break
-        sleep 1
-    done
-    [ -d /sys/class/bluetooth/hci0 ] && einfo "hci0 ready" \
-        || ewarn "hci0 did not appear within 5s (check dmesg)"
 }
 
 stop() {
+    # Stop the background bring-up job first so it cannot race the rmmods.
+    start-stop-daemon --stop --quiet --pidfile /run/cd1000-wifi-ready.pid 2>/dev/null || true
     local m
     for m in hci_aic8800 aic8800_sdio_wlan aic8800_sdio_bsp; do
         rmmod "$m" 2>/dev/null && einfo "unloaded $m" || true
