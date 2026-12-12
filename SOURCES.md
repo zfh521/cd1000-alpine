@@ -6,7 +6,12 @@
 |---|---|---|---|
 | `src/kernel` | `https://github.com/rockchip-linux/kernel.git` | `470f9dccbdc42e7b8a824d0a5c5640a10e9457d2` | Linux 6.12.69 (Rockchip vendor) |
 | `src/u-boot` | `https://github.com/rockchip-linux/u-boot.git` | `1c535d65b8509f388d09e49fb6961f49fda35a1d` | U-Boot 2017.09 (Rockchip vendor) |
-| `src/rkbin` | `https://github.com/rockchip-linux/rkbin.git` | `74213af1e952c4683d2e35952507133b61394862` | DDR/SPL/BL31 blob + 打包工具 |
+| `src/rkbin` | `https://github.com/rockchip-linux/rkbin.git` | `eb1fa0e6fb66cd77a122e94a9e30f24abbde0018` | DDR/SPL/BL31 blob + 打包工具（rk3528 **BL31 v1.21 + BL32 v1.08**） |
+
+> rk3528 BL31 版本由 `RKTRUST/RK3528TRUST.ini` 决定。旧的 pin `74213af1` 指向
+> `rk3528_bl31_v1.20.elf` + `bl32 v1.06`（已确认是设备上原厂固件在跑的版本）；
+> `eb1fa0e6` 的 TRUST.ini 指向 `bl31 v1.21` + `bl32 v1.08`。两个 blob 均已用
+> `git fetch --depth 1 origin <sha>` 验证可完整获取。
 
 仓库根的 `src/` 是**link（软链）**；真正编译、打补丁用的是 `out/work/src/` 下的**构建副本**。这样 `--local` 构建不会污染你已有的、带未提交修改的源码树。两种模式都会让根 `src/` 指向本次构建实际使用的树。
 
