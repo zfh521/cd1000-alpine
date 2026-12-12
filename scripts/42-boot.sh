@@ -17,10 +17,11 @@ export PATH
 for t in cpio gzip mke2fs sha256sum tar; do need "$t"; done
 
 IRD="$WORK_DIR/initramfs"
+ISD="$WORK_DIR/initramfs-shell"
 BOOT="$WORK_DIR/boot"
 EX="$WORK_DIR/initramfs-payload"
 APK_DIR="$WORK_DIR/apks/aarch64"
-for d in "$IRD" "$BOOT" "$EX"; do assert_in_work "$d"; done
+for d in "$IRD" "$ISD" "$BOOT" "$EX"; do assert_in_work "$d"; done
 
 "$ROOT/scripts/06-fetch-apks.sh"
 [ -d "$APK_DIR" ] || die "local apk cache missing: $APK_DIR"
@@ -54,9 +55,34 @@ maybe_sudo chown -R 0:0 "$IRD"
 maybe_sudo chmod 0755 "$IRD/init" "$IRD/bin/busybox" "$IRD/sbin/mke2fs"
 ( cd "$IRD" && find . -print0 | cpio --null -o -H newc | gzip -9 > "$OUT_DIR/initramfs" )
 
+# Shell-only diagnostic initramfs: kernel executes /init, which mounts only
+# proc/sys/dev and execs /bin/sh. No rootfs partitions, no overlayfs, no
+# OpenRC, no services. Selected via the "shell" extlinux entry (init=/init).
+# This isolates userspace entirely for the periodic-freeze bisection.
+log "building shell-only diagnostic initramfs"
+maybe_sudo rm -rf "$ISD"
+mkdir -p "$ISD/bin" "$ISD/sbin" "$ISD/proc" "$ISD/sys" "$ISD/dev" "$ISD/tmp"
+cp "$EX/bin/busybox" "$ISD/bin/busybox"
+# /bin/sh must exist for the init script's `exec /bin/sh`; build a link farm
+# of busybox applets so the shell is interactive (ls/cat/mount/dmesg/...).
+# The busybox binary is arm64, so we cannot run `--list` on the x86_64 build
+# host -- use a static list of the applets useful for diagnosis instead.
+ln -sf busybox "$ISD/bin/sh"
+for applet in ash sh ls cat echo printf head tail grep sed awk cut sort uniq \
+              wc dd od hexdump mount umount dmesg ps kill sleep date uptime \
+              df du mkdir rm rmdir cp mv ln chmod touch vi ping ifconfig \
+              wget sysctl uname free reboot poweroff halt sync; do
+    [ -e "$ISD/bin/$applet" ] || ln -sf busybox "$ISD/bin/$applet"
+done
+cp "$ROOT/initramfs/init-shell" "$ISD/init"
+maybe_sudo chown -R 0:0 "$ISD"
+maybe_sudo chmod 0755 "$ISD/init" "$ISD/bin/busybox"
+( cd "$ISD" && find . -print0 | cpio --null -o -H newc | gzip -9 > "$OUT_DIR/initramfs-shell" )
+
 log "creating boot partition image ($BOOT_SIZE)"
 cp "$OUT_DIR/Image" "$OUT_DIR/rk3528-cd1000-linux.dtb" \
-   "$OUT_DIR/rk3528-cd1000-linux-novop.dtb" "$OUT_DIR/initramfs" "$BOOT/"
+   "$OUT_DIR/rk3528-cd1000-linux-novop.dtb" "$OUT_DIR/initramfs" \
+   "$OUT_DIR/initramfs-shell" "$BOOT/"
 cp "$ROOT/boot/extlinux.conf" "$BOOT/extlinux/extlinux.conf"
 
 # U-Boot splash via boot.scr: wrap boot/boot.cmd as a legacy script image with
@@ -84,4 +110,4 @@ maybe_sudo chown -R 0:0 "$BOOT"
 maybe_sudo mke2fs -t ext4 -F -q -L boot -b 4096 -d "$BOOT" \
     "$OUT_DIR/boot.img" "$BOOT_SIZE"
 
-sha256sum "$OUT_DIR/boot.img" "$OUT_DIR/initramfs"
+sha256sum "$OUT_DIR/boot.img" "$OUT_DIR/initramfs" "$OUT_DIR/initramfs-shell"

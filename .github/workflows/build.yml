@@ -176,7 +176,7 @@ jobs:
           cd out
           tar --sparse -I 'zstd -T0 -10' -cf cd1000-alpine.tar.zst \
             package PACK.md flash.txt SHA256SUMS \
-            Image initramfs rk3528-cd1000-linux.dtb rk3528-cd1000-linux-novop.dtb \
+            Image initramfs initramfs-shell rk3528-cd1000-linux.dtb rk3528-cd1000-linux-novop.dtb \
             kernel-release.txt MiniLoaderAll.bin uboot.img
           ls -lh cd1000-alpine.tar.zst
 

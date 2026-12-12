@@ -144,8 +144,9 @@ inittab 用 `::wait:/sbin/openrc default`，会等 default 里所有服务 `star
 2. **手动验证链路**：命令行加 `sysrq_always_enabled=1`（原来 `MAGIC_SYSRQ_DEFAULT_ENABLE=0` 导致 `kernel.sysrq=0`）。冻结可复现时 `echo c > /proc/sysrq-trigger`，重启后应出现带调用栈的 `dmesg-ramoops-0`，用以确认 pstore 链路本身是通的。
 3. **黑匣子心跳**：`cd1000-blackbox`（`default` runlevel）每 10s 把 `uptime / CPU 频点+gov / GPU devfreq / 温度 / wlan0 / watchdog timeleft` 写进 `/dev/kmsg`，并追加一行睡眠状态 `pm idle=... sdio_rpm=... sdio_susp_us=... idle_s1/s2=...`（CPU idle driver、SDIO 主机 runtime PM 状态与累计 suspend 时间、cpuidle state1/2 驻留）。`console-ramoops-0` 镜像 printk，所以即使硬件复位也能看到**冻结前最后一行状态**，并带 `diag=` 启动项标记。`sdio_susp_us` 是累计值，两次心跳间若突然大跳就定位到进入 suspend 的时刻。
 
-`extlinux.conf` 另加两个诊断启动项，开机在 `boot:` 提示时输入名字即可：
+`extlinux.conf` 另加几个诊断启动项，开机在 `boot:` 提示时输入名字即可：
 
+- `shell`（极简 `initramfs-shell` + `init=/init cd1000.diag=shell`，串口专用）：**把整个用户态从方程式中拿掉**。内核只加载一个最小 cpio（busybox + `/bin/sh` + `/proc`/`/sys`/`/dev`），`/init` 只挂这三个虚拟文件系统就 `exec /bin/sh`——不挂 p3/p4/p5、不做 overlay、不启 OpenRC、没有任何服务/看门狗喂狗进程。内核起来直接掉进 root shell。判定：若 ~1900s 冻结**仍发生**，则与所有用户态服务无关，锁定内核/驱动/硬件层；若**消失**，则问题在某个用户态服务。`42-boot.sh` 构建并与主 initramfs 并存于 boot 分区（不占额外分区）。注意该模式无 watchdog 喂狗，死机后需手动断电（hardlockup panic 仍会触发内核自复位）。
 - `nodvfs`（`cpufreq.off=1 cd1000.diag=nodvfs`）：完全关闭 CPU DVFS。若冻结消失，锁定 OPP/DVFS。
 - `nosleep`（`nohlt cpuidle.off=1 no_console_suspend=1 consoleblank=0 cd1000.diag=nosleep`）：彻底关闭睡眠/低功耗路径——内核命令行禁止 CPU idle、console suspend 与 VT/fbdev 自动熄屏，`cd1000-nosleep` 服务（`default` runlevel，仅在该 diag 模式下生效）每 20s 把所有 `/sys/**/power/control` 写 `on`、禁用 autosleep，强制 runtime PM 设备与 genpd 电源域保持 active。若该模式下冻结消失，锁定**系统睡眠/电源域门控**方向（SDIO 主机休眠导致时钟/PLL 被 gate 是首要嫌疑）。正常启动项下该服务是 no-op，不影响系统。
 - `novop`（专用 DTB `rk3528-cd1000-linux-novop.dtb` + `consoleblank=0 cd1000.diag=novop`，串口专用 console）：从设备树层面把整个显示流水线拿掉——`&vop`/`&vop_mmu`/`&display_subsystem` 全 disabled（HDMI/TVE 继承主 DTS 已 disabled）。针对"3~10 分钟熄屏/DPMS"假设：若 VOP2 在 blank/runtime-suspend 时 gate 掉共用时钟或电源域、随后模块访问寄存器导致 AXI 总线锁死，那么只有把 VOP 整个移除才能排除。判定：若 `novop` 下冻结消失而普通/`nosleep` 项仍冻结 → 锁定显示时钟域；若 `novop` 仍冻结 → 显示流水线彻底排除，转内核 timer/驱动死锁。该 DTB 由 `10-patches.sh` 安装、`make dtbs` 编译、`42-boot.sh` 打进 boot 分区，与主 DTB 并存（不占用额外分区）。

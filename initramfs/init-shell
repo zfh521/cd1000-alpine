@@ -1,0 +1,41 @@
+#!/bin/busybox sh
+# Minimal shell-only initramfs /init -- hang bisection (cd1000.diag=shell).
+#
+# The kernel executes /init from the initramfs directly (the "shell" extlinux
+# entry sets init=/init). Nothing else is mounted: no p3/p4/p5, no overlayfs,
+# no OpenRC, no watchdog feeder, no wifi/blackbox services. The kernel is
+# running with only a busybox root shell on the console.
+#
+# If the ~1900 s freeze still happens here, it is a kernel/driver/hardware
+# problem (no userspace service can be involved). If it disappears, the cause
+# is in one of the userspace services from the normal boot.
+#
+# NOTE: with no watchdog daemon there is no automatic reset on a freeze --
+# power-cycle the board if the shell stops responding. hardlockup_panic=1 in
+# the cmdline still gives a kernel-level panic/reset for hard lockups.
+
+BB=/bin/busybox
+
+$BB mkdir -p /proc /sys /dev /tmp
+$BB mount -t proc proc /proc 2>/dev/null
+$BB mount -t sysfs sysfs /sys 2>/dev/null
+$BB mount -t devtmpfs devtmpfs /dev 2>/dev/null
+$BB mount -t tmpfs tmpfs /tmp 2>/dev/null
+
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+export HOME=/
+cd /
+
+echo "========================================================="
+echo " CD1000 shell-only initramfs (diag)"
+echo " rootfs / OpenRC / all services are NOT mounted."
+echo " Kernel + busybox shell only."
+echo " cmdline: $($BB cat /proc/cmdline 2>/dev/null)"
+echo " NOTE: no watchdog feeder -- power-cycle if it freezes."
+echo "========================================================="
+
+# Respawn if the shell exits (Ctrl-D) so PID 1 never dies -> no init panic.
+while :; do
+    /bin/sh
+    echo "[init-shell] shell exited (status $?), respawning..."
+done

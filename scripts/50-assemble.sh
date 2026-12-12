@@ -45,8 +45,8 @@ dd if="$OUT_DIR/vendor.img"        of="$DISK" bs=512 seek="$P3_START"      conv=
 python3 "$ROOT/scripts/mkgpt.py" verify "$DISK" >/dev/null
 
 log "checksums + flash notes"
-( cd "$OUT_DIR" && sha256sum ./*.img Image initramfs rk3528-cd1000-linux.dtb \
-    MiniLoaderAll.bin uboot.img > SHA256SUMS-gpt )
+( cd "$OUT_DIR" && sha256sum ./*.img Image initramfs initramfs-shell rk3528-cd1000-linux.dtb \
+    rk3528-cd1000-linux-novop.dtb MiniLoaderAll.bin uboot.img > SHA256SUMS-gpt )
 {
     printf '# CD1000 standalone Alpine — %s\n' "$BUILD_ID"
     printf '# boot  p1 @ LBA %s (%s),  rootfs p2 @ LBA %s (%s),  vendor p3 @ LBA %s (%s)\n' \
