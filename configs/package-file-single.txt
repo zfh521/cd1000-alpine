@@ -16,3 +16,4 @@ parameter	Image/parameter.txt
 uboot		Image/uboot.img
 boot		Image/boot.img
 rootfs		Image/rootfs.img
+vendor		Image/vendor.img

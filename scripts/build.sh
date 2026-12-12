@@ -100,7 +100,8 @@ fi
 
 # Out-of-tree AIC8800 SDIO WiFi + UART BT modules and firmware. Runs for both
 # fresh and cached kernels: it builds the ko only when the kernel build tree is
-# present, but always (re)installs the firmware blobs into the rootfs staging.
+# present, but always (re)installs the firmware blobs into the rootfs staging
+# (40-rootfs.sh later relocates the whole modules/firmware tree to vendor.img).
 "$ROOT/scripts/35-aic8800.sh"
 
 "$ROOT/scripts/40-rootfs.sh"

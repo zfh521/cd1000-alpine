@@ -2,18 +2,21 @@
 # CD1000 standalone Alpine initramfs /init
 #
 # GPT layout: p1=uboot, p2=boot, p3=rootfs (squashfs, read-only),
-#             p4=userdata (ext4, overlayfs upperdir, created on first boot).
+#             p4=vendor (squashfs, read-only), p5=userdata (ext4, overlayfs
+#             upperdir, created on first boot).
 #
-# The whole / is an overlay: lowerdir is the immutable squashfs on p3,
-# upperdir/workdir live on p4. `apk add` and every config edit therefore
-# copy-up into p4 and survive reboot, while reflashing p3 alone keeps them.
+# / is a 3-layer overlay: lowerdir=/vendor:/lower (vendor has priority over
+# the Alpine base; same-name directories merge), upperdir/workdir on p5.
+# Board config, kernel modules, firmware and the offline apk repo live in p4;
+# `apk add` and every config edit copy-up into p5 and survive reboot, while
+# reflashing p3 or p4 alone keeps them.
 
 BB=/bin/busybox
 
 # /proc, /sys, /dev are NOT baked into the initramfs cpio image; create the
 # mountpoints here. The kernel already mounted devtmpfs on /dev before /init,
 # so the devtmpfs mount below is a best-effort no-op in that case.
-$BB mkdir -p /proc /sys /dev /lower /overlay /root
+$BB mkdir -p /proc /sys /dev /lower /vendor /overlay /root
 $BB mount -t proc proc /proc
 $BB mount -t sysfs sysfs /sys
 $BB mount -t devtmpfs devtmpfs /dev 2>/dev/null
@@ -52,14 +55,34 @@ if [ -z "$LOWER" ]; then
 fi
 [ -n "$LOWER" ] || fail "rootfs (squashfs) mount failed (root=$ROOT_DEV)"
 
-# Derive userdata from the same disk as the rootfs, then fall back to scanning
-# every eMMC (covers /dev/root and unusual enumerations).
+# Derive the other partitions from the same disk as the rootfs, then fall back
+# to scanning every eMMC (covers /dev/root and unusual enumerations).
 BASE="${LOWER%p*}"
 if [ "$BASE" = "$LOWER" ]; then BASE="/dev/mmcblk0"; fi
-DATA_CANDIDATES="$BASE"p4
+
+# p4 vendor is the second, higher-priority overlay lowerdir. It is a squashfs
+# image just like p3, mounted at /vendor before the overlay is composed.
+mount_vendor() {
+	[ -b "$1" ] || return 1
+	$BB mount -t squashfs -o ro "$1" /vendor 2>/dev/null
+}
+
+VENDOR=""
+VENDOR_CANDIDATES="$BASE"p4
 for n in 0 1 2; do
-	[ "/dev/mmcblk${n}p4" = "$DATA_CANDIDATES" ] || \
-		DATA_CANDIDATES="$DATA_CANDIDATES /dev/mmcblk${n}p4"
+	[ "/dev/mmcblk${n}p4" = "$VENDOR_CANDIDATES" ] || \
+		VENDOR_CANDIDATES="$VENDOR_CANDIDATES /dev/mmcblk${n}p4"
+done
+for d in $VENDOR_CANDIDATES; do
+	if mount_vendor "$d"; then VENDOR="$d"; break; fi
+done
+[ -n "$VENDOR" ] || fail "vendor (p4) squashfs mount failed"
+
+# p5 userdata holds the writable overlay upperdir/workdir.
+DATA_CANDIDATES="$BASE"p5
+for n in 0 1 2; do
+	[ "/dev/mmcblk${n}p5" = "$DATA_CANDIDATES" ] || \
+		DATA_CANDIDATES="$DATA_CANDIDATES /dev/mmcblk${n}p5"
 done
 
 # Real mke2fs (from e2fsprogs) is bundled in the initramfs; busybox has
@@ -85,13 +108,13 @@ DATA=""
 for d in $DATA_CANDIDATES; do
 	if mount_data "$d"; then DATA="$d"; break; fi
 done
-[ -n "$DATA" ] || fail "userdata (p4) mount failed"
+[ -n "$DATA" ] || fail "userdata (p5) mount failed"
 
 $BB mkdir -p /overlay/upper /overlay/work
 
 $BB mount -t overlay \
-	-o lowerdir=/lower,upperdir=/overlay/upper,workdir=/overlay/work \
-	overlay /root || fail "overlayfs mount failed (lower=$LOWER upper=$DATA)"
+	-o lowerdir=/vendor:/lower,upperdir=/overlay/upper,workdir=/overlay/work \
+	overlay /root || fail "overlayfs mount failed (lower=$LOWER vendor=$VENDOR upper=$DATA)"
 
 # squashfs /dev is only an empty placeholder; give the new root a live
 # devtmpfs so /dev/ttyS0 and /dev/tty1 exist before getty starts.
@@ -107,5 +130,5 @@ $BB mkdir -p /root/dev/pts /root/dev/shm
 $BB mount -t devpts devpts -o gid=5,mode=620 /root/dev/pts 2>/dev/null
 $BB mount -t tmpfs tmpfs /root/dev/shm 2>/dev/null
 
-echo "INITRAMFS: lower=$LOWER upper=$DATA -> switch_root"
+echo "INITRAMFS: lower=$LOWER vendor=$VENDOR upper=$DATA -> switch_root"
 exec $BB switch_root /root /sbin/init

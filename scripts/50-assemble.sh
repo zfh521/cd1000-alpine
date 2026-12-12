@@ -18,7 +18,8 @@ DISK="$OUT_DIR/cd1000-alpine-$BUILD_ID.img"
 
 BOOT_BYTES="$(to_bytes "$BOOT_SIZE")"
 ROOT_BYTES="$(to_bytes "$ROOTFS_SIZE")"
-DISK_BYTES=$(( BOOT_BYTES + ROOT_BYTES + 64 * 1024 * 1024 ))
+VENDOR_BYTES="$(to_bytes "$VENDOR_SIZE")"
+DISK_BYTES=$(( BOOT_BYTES + ROOT_BYTES + VENDOR_BYTES + 64 * 1024 * 1024 ))
 
 log "creating GPT disk image ($DISK, $(( DISK_BYTES / 1024 / 1024 )) MiB)"
 # Rebuild from a zeroed (sparse) file so repeated builds are deterministic.
@@ -27,15 +28,17 @@ truncate -s "$DISK_BYTES" "$DISK"
 
 GPT_LAYOUT="$OUT_DIR/gpt-layout.env"
 python3 "$ROOT/scripts/mkgpt.py" write "$DISK" "$BOOT_BYTES" "$ROOT_BYTES" \
-    "$BOOT_START" > "$GPT_LAYOUT"
+    "$VENDOR_BYTES" "$BOOT_START" > "$GPT_LAYOUT"
 # shellcheck disable=SC1091
 source "$GPT_LAYOUT"
-[ -n "$P1_START" ] && [ -n "$P2_START" ] || die "failed to read partition offsets"
+[ -n "$P1_START" ] && [ -n "$P2_START" ] && [ -n "$P3_START" ] || \
+    die "failed to read partition offsets"
 
 dd if="$OUT_DIR/MiniLoaderAll.bin" of="$DISK" bs=512 seek="$LOADER_START" conv=notrunc status=none
 dd if="$OUT_DIR/uboot.img"         of="$DISK" bs=512 seek="$UBOOT_START"   conv=notrunc status=none
 dd if="$OUT_DIR/boot.img"          of="$DISK" bs=512 seek="$P1_START"      conv=notrunc status=none
 dd if="$OUT_DIR/rootfs.img"        of="$DISK" bs=512 seek="$P2_START"      conv=notrunc status=none
+dd if="$OUT_DIR/vendor.img"        of="$DISK" bs=512 seek="$P3_START"      conv=notrunc status=none
 
 # Re-read the tables after all the writes: catches a wrong offset or a blob
 # that accidentally overwrote the GPT metadata.
@@ -46,8 +49,9 @@ log "checksums + flash notes"
     MiniLoaderAll.bin uboot.img > SHA256SUMS-gpt )
 {
     printf '# CD1000 standalone Alpine — %s\n' "$BUILD_ID"
-    printf '# boot  p1 @ LBA %s (%s),  rootfs p2 @ LBA %s (%s)\n' \
-           "$P1_START" "$BOOT_SIZE" "$P2_START" "$ROOTFS_SIZE"
+    printf '# boot  p1 @ LBA %s (%s),  rootfs p2 @ LBA %s (%s),  vendor p3 @ LBA %s (%s)\n' \
+           "$P1_START" "$BOOT_SIZE" "$P2_START" "$ROOTFS_SIZE" \
+           "$P3_START" "$VENDOR_SIZE"
     printf '#\n'
     printf '# rkdeveloptool:\n'
     printf '#   rkdeveloptool db MiniLoaderAll.bin\n'

@@ -7,6 +7,10 @@ on:
         description: 'p3 rootfs partition size (squashfs image is smaller, e.g. 256M or 512M)'
         required: false
         default: '256M'
+      vendor_size:
+        description: 'p4 vendor partition size (board content squashfs, e.g. 256M or 512M)'
+        required: false
+        default: '256M'
       build_kernel:
         description: 'Rebuild kernel (Image, DTB, modules). Uncheck to reuse cache; auto-rebuild if cache is empty.'
         type: boolean
@@ -27,6 +31,7 @@ jobs:
     timeout-minutes: 120
     env:
       ROOTFS_SIZE: ${{ inputs.rootfs_size || '256M' }}
+      VENDOR_SIZE: ${{ inputs.vendor_size || '256M' }}
       BUILD_KERNEL: ${{ inputs.build_kernel }}
       BUILD_UBOOT: ${{ inputs.build_uboot }}
       GIT_SHA: ${{ github.sha }}

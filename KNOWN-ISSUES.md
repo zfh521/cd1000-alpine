@@ -57,7 +57,7 @@ KCFLAGS=-Wno-error HOSTCFLAGS=-Wno-error \
 
 - 5 个补丁对 pristine HEAD `git apply --check` 全部通过；再用构建脚本实际使用的 `patch -p1 --dry-run --forward` 复验，5/5 通过。
 - 全部 shell 脚本 `bash -n`、`mkgpt.py` 语法、`.github/workflows/build.yml` YAML 解析通过；`scripts/selfcheck.sh` 预检（含 nounset 反模式扫描）通过。
-- GPT 布局扇区算术静态验证通过（可选离线路径）：loader@64、uboot@16384、p1@32768 互不重叠，p2 末尾落在磁盘范围内。**注意**：`50-assemble.sh` / `mkgpt.py` 的离线 GPT 只建 boot+rootfs 两分区，不建 p4 userdata，与当前 overlayfs 方案不兼容；默认 CI 路径（parameter.txt）才是有效路径。
+- GPT 布局扇区算术静态验证通过（可选离线路径）：loader@64、uboot@16384、p1@32768 互不重叠，p3 末尾落在磁盘范围内。**注意**：`50-assemble.sh` / `mkgpt.py` 的离线 GPT 只建 boot+rootfs+vendor 三分区（现已支持 p3 vendor），不建 p5 userdata，与当前 overlayfs 方案不完全等价；默认 CI 路径（parameter.txt）才是有效路径。
 - `tools/` 两个二进制经 `file`/`ldd` 确认为 x86-64 **静态链接**、无动态库依赖；SHA256 与远端构建机原件一致。
 - 内核 Image/dtb/modules、Alpine rootfs（现为 `mksquashfs -comp xz`）、initramfs cpio 与远端已跑通的流程一致。
 - 内核 config 已确认 `CONFIG_SQUASHFS=y`（ZLIB/XZ/LZO 解压均开）、`CONFIG_DEVTMPFS=y`、`CONFIG_EXT4_FS=y`；本次补开 `CONFIG_OVERLAY_FS=y`，需勾选 `build_kernel` 重编内核。
@@ -135,7 +135,7 @@ bootargs 里的 `clk_ignore_unused pd_ignore_unused` 保留为额外保险，但
 ## 6. 其他
 
 - HDMI 控制台：内核 fbcon 正常，登录终端靠 `rootfs/overlay/etc/inittab` 的 `tty1::respawn:/sbin/getty 38400 tty1`（`console=tty0` 在 bootargs 中）。
-- root 分区设备号：GPT 分区为 p1=uboot / p2=boot / p3=rootfs / p4=userdata（真机 `part list mmc 0` 已确认前三个）。`sysboot mmc 0:2` 从 p2 读 extlinux，内核 `root=/dev/mmcblk0p3`（ro squashfs）；设备可能枚举为 `mmcblk2`，`initramfs/init` 会先按 cmdline 的 `root=` 探测 squashfs，再扫描 `mmcblk0/1/2` 的 p3/p2，userdata 从同一磁盘的 p4 推导并回退扫描，不依赖固定编号。
+- root 分区设备号：GPT 分区为 p1=uboot / p2=boot / p3=rootfs / p4=vendor / p5=userdata（真机 `part list mmc 0` 已确认旧布局的前三个）。`sysboot mmc 0:2` 从 p2 读 extlinux，内核 `root=/dev/mmcblk0p3`（ro squashfs）；设备可能枚举为 `mmcblk2`，`initramfs/init` 会先按 cmdline 的 `root=` 探测 squashfs，再扫描 `mmcblk0/1/2` 的 p3/p2，vendor 与 userdata 从同一磁盘的 p4/p5 推导并回退扫描，不依赖固定编号。
 - 第 7 次刷机失败（真机验证）：`sysboot mmc 0:1 ...` 报 `Failed to mount ext2 filesystem`——p1 是 uboot 的 raw FIT 镜像，不是 ext4。修正为 `mmc 0:2`（boot），并同步 `root=`、DTS bootargs、initramfs 探测列表、文档分区图。此前 `Failed to load DTB, ret=-19` / `Failed to get kernel dtb, ret=-22` 是 U-Boot 找不到 kernel-dtb 分区的无害告警，sysboot 从 extlinux.conf 的 `FDT /rk3528-cd1000-linux.dtb` 自行加载。
 - `rootfs/overlay/etc/fstab` 不挂载 userdata：它由 initramfs 挂成 overlayfs 的 upperdir，以 `/` 的形式呈现，不对应 fstab 里的独立挂载点。
 - `aic8800_*`（WiFi）模块在 6.12.69 模块树中可能不存在，`/etc/modules` 里保留为注释，避免启动报错。
@@ -150,3 +150,28 @@ bootargs 里的 `clk_ignore_unused pd_ignore_unused` 保留为额外保险，但
 `tools/afptool`、`tools/rkImageMaker` 来自 Rockchip SocToolKit v2.54，是 x86-64 静态链接的私有二进制（各约 1.9 MB），与双系统固件 `build_firmware.sh` 使用的原件一致。**CI 通过 `70-pack.sh` 直接调用它们封 `update.img`**。
 
 若本仓库计划公开到 GitHub，请先确认这两个工具的分发授权；否则把 `tools/afptool`、`tools/rkImageMaker` 加入 `.gitignore`，并把 `70-pack.sh` 改成从私有位置读取（或设置 `USE_PREBUILT_UBOOT` 之类的开关跳过封包步骤）。
+
+## 8. vendor 分区独立化（2026-12-12，待真机验证）
+
+**改动**：把构建期写进 rootfs 的全部板级定制内容从 `rootfs.img`（p3）剥离，放进新的 `vendor.img`（p4，squashfs 只读），作为 overlayfs 优先级更高的 lowerdir：
+
+```
+p3 rootfs.img  = Alpine minirootfs + 最小 OpenRC 引导
+p4 vendor.img  = rootfs/overlay 配置、apk-world.txt、/var/cache/apk 离线仓库、
+                 /lib/modules、/lib/firmware/aic8800_sdio、root 密码
+p5 userdata    = upperdir/workdir（grow，ext4）
+initramfs: lowerdir=/vendor:/lower, upperdir=/overlay/upper
+```
+
+连带改动：`manifest.env` 新增 `VENDOR_SIZE=256M`；`40-rootfs.sh` 拆出 `$VF` staging 并产出两个 squashfs；`initramfs/init` 挂 p4 到 `/vendor`、p5 由原 p4 顺延；`60-package.sh` 的 mtdparts/package-file/PACK.md/SHA256SUMS 加 vendor；`50-assemble.sh` + `mkgpt.py` 支持第三个分区（verify/selftest 已改为三分区）；workflow 加 `vendor_size` 输入。
+
+**设计要点**：vendor 作为额外 lowerdir 而非挂到 `/vendor` 后改脚本，是因为运行期路径（`/var/cache/apk`、`/usr/share/cd1000`、`/etc/init.d`、`/lib/modules`）完全不用改；overlayfs 会合并同名目录。`/etc/shadow` 从 Alpine base 复制后改 root 密码哈希，避免丢失其他账号。OpenRC 引导必须留在 p3（chroot 装包时要用），本地 apk 仓库先在 `$RF` 里 `apk index` / 引导装包，再搬到 `$VF`。
+
+**待真机验证**（本轮只做静态校验，`bash -n` 全通过、`mkgpt.py selftest` 三分区通过、DTC/缓存未受影响）：
+1. `upgrade_tool UF update.img` 后 `part list mmc 0` 是否出现 5 个分区，p4 名称/尺寸是否为 vendor；
+2. 串口是否出现 `INITRAMFS: lower=... vendor=... upper=...`，没有 `vendor (p4) squashfs mount failed`；
+3. 起来后 `cat /etc/hostname`、`ls /var/cache/apk/aarch64/APKINDEX.tar.gz`、`ls /lib/modules/$(uname -r)/extra/`、`ls /lib/firmware/aic8800_sdio` 是否都能读到（验证跨层合并）；
+4. `rc-service cd1000-firstboot status`、sshd、wlan0/hci0 是否与改造前一致；
+5. 改一处板级配置后只重刷 p4，确认 p5 上已装的包与配置不丢。
+
+**风险**：`mtdparts` 里 vendor 分区名为 `vendor`，与 Android 原厂分区同名但语义不同；Rockchip `afptool` 对 `package-file` 中 `vendor` 条目 + `userdata:grow` 的组合尚未在真机封包验证过。另外 `manifest.env` 变化会让 `UB_HASH`/`KE_HASH` 失效，首次触发 workflow 实际会全量重建（即使不勾 `build_kernel`/`build_uboot`）。

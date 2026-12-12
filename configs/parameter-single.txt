@@ -8,18 +8,21 @@ MACHINE: 3528
 CHECK_MASK: 0x80
 PWR_HLD: 0,0,A,0,1
 TYPE: GPT
-CMDLINE: mtdparts=rk29xxnand:0x00002000@0x00004000(uboot),0x00020000@0x00008000(boot),0x00080000@0x00028000(rootfs),-@0x000a8000(userdata:grow)
+CMDLINE: mtdparts=rk29xxnand:0x00002000@0x00004000(uboot),0x00040000@0x00008000(boot),0x00080000@0x00048000(rootfs),0x00080000@0x000c8000(vendor),-@0x00148000(userdata:grow)
 uuid:rootfs=af01642c-9b84-11e8-9b2a-234eb5e198a1
 
-# 参考模板（BOOT_SIZE=64M、ROOTFS_SIZE=256M 时的取值）。真正刷机用的是
-# out/package/Image/parameter.txt —— 由 scripts/60-package.sh 按本次构建的
-# BOOT_SIZE / ROOTFS_SIZE 动态生成，mtdparts 尺寸与分包严格一致，不需要手工修改。
+# 参考模板（BOOT_SIZE=128M、ROOTFS_SIZE=256M、VENDOR_SIZE=256M 时的取值）。
+# 真正刷机用的是 out/package/Image/parameter.txt —— 由 scripts/60-package.sh
+# 按本次构建的 BOOT_SIZE / ROOTFS_SIZE / VENDOR_SIZE 动态生成，mtdparts 尺寸
+# 与分包严格一致，不需要手工修改。
 #
 # 布局（扇区 = 512B）：
-#   uboot     LBA 0x4000  (16384)   4M     = uboot.img
-#   boot      LBA 0x8000  (32768)   64M    = boot.img      0x00020000 扇区 (ext4)
-#   rootfs    LBA 0x28000 (163840)  256M   = rootfs.img    0x00080000 扇区 (squashfs, 只读)
-#   userdata  LBA 0xa8000 (688128)  grow   = 无镜像，首次启动格式化为 ext4
+#   uboot     LBA 0x4000  (16384)    4M     = uboot.img
+#   boot      LBA 0x8000  (32768)    128M   = boot.img      0x00040000 扇区 (ext4)
+#   rootfs    LBA 0x48000 (294912)   256M   = rootfs.img    0x00080000 扇区 (squashfs, 只读, Alpine base)
+#   vendor    LBA 0xc8000 (819200)   256M   = vendor.img    0x00080000 扇区 (squashfs, 只读, 板级内容)
+#   userdata  LBA 0x148000 (1343488) grow   = 无镜像，首次启动格式化为 ext4
 #
-# userdata 是 overlayfs 的 upperdir：apk add 装的软件和配置都写在这里，
-# 断电不丢；只重刷 p3 rootfs 时这些改动仍然保留。
+# p3 与 p4 都是 overlayfs 的 lowerdir（lowerdir=/vendor:/lower，vendor 优先），
+# p5 userdata 是 upperdir：apk add 装的软件和配置都写在 p5，断电不丢；
+# 只重刷 p3 或 p4 时这些改动仍然保留。

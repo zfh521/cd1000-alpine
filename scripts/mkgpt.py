@@ -13,12 +13,13 @@ Layout (512-byte sectors), matching the Rockchip boot ROM expectations:
     LBA 1        primary GPT header
     LBA 2..33    partition entry array (128 entries x 128 bytes)
     LBA 34..     unpartitioned space: idbloader @64, U-Boot @16384
-    LBA 32768..  p1 boot, then p2 rootfs (back to back)
+    LBA 32768..  p1 boot, then p2 rootfs, then p3 vendor (back to back)
     last 33      backup entry array + backup GPT header
 
 Usage:
-    mkgpt.py write <image> <boot-bytes> <root-bytes> [p1-start-lba]
-        prints ``P1_START=<lba>`` / ``P2_START=<lba>`` for the caller to source
+    mkgpt.py write <image> <boot-bytes> <root-bytes> <vendor-bytes> [p1-start-lba]
+        prints ``P1_START=<lba>`` / ``P2_START=<lba>`` / ``P3_START=<lba>``
+        for the caller to source
     mkgpt.py verify <image>
     mkgpt.py selftest
 """
@@ -104,10 +105,10 @@ def read_sectors(f, lba, count=1):
     return f.read(count * SECTOR)
 
 
-def write_gpt(path, boot_bytes, root_bytes, p1_start):
-    if boot_bytes <= 0 or root_bytes <= 0:
+def write_gpt(path, boot_bytes, root_bytes, vendor_bytes, p1_start):
+    if boot_bytes <= 0 or root_bytes <= 0 or vendor_bytes <= 0:
         raise ValueError("partition sizes must be positive")
-    if boot_bytes % SECTOR or root_bytes % SECTOR:
+    if boot_bytes % SECTOR or root_bytes % SECTOR or vendor_bytes % SECTOR:
         raise ValueError("partition sizes must be 512-byte aligned")
 
     size = os.path.getsize(path)
@@ -119,19 +120,22 @@ def write_gpt(path, boot_bytes, root_bytes, p1_start):
 
     boot_sectors = boot_bytes // SECTOR
     root_sectors = root_bytes // SECTOR
+    vendor_sectors = vendor_bytes // SECTOR
     p1_last = p1_start + boot_sectors - 1
     p2_first = p1_last + 1
     p2_last = p2_first + root_sectors - 1
+    p3_first = p2_last + 1
+    p3_last = p3_first + vendor_sectors - 1
 
     backup_header_lba = total_sectors - 1
     backup_entries_lba = backup_header_lba - ENTRY_SECTORS   # total-33
     last_usable = backup_entries_lba - 1                     # total-34
     if p1_start < FIRST_USABLE:
         raise ValueError("p1 starts before the first usable LBA")
-    if p2_last > last_usable:
+    if p3_last > last_usable:
         raise ValueError(
             "partitions overrun the GPT usable area "
-            "(p2_last=%d > last_usable=%d)" % (p2_last, last_usable))
+            "(p3_last=%d > last_usable=%d)" % (p3_last, last_usable))
 
     disk_guid = fixed_guid("disk")
     entries = bytearray(ENTRY_ARRAY_BYTES)
@@ -139,6 +143,8 @@ def write_gpt(path, boot_bytes, root_bytes, p1_start):
         LINUX_FS_TYPE, fixed_guid("p1-boot"), p1_start, p1_last, "boot")
     entries[ENTRY_SIZE:2 * ENTRY_SIZE] = partition_entry(
         LINUX_FS_TYPE, fixed_guid("p2-rootfs"), p2_first, p2_last, "rootfs")
+    entries[2 * ENTRY_SIZE:3 * ENTRY_SIZE] = partition_entry(
+        LINUX_FS_TYPE, fixed_guid("p3-vendor"), p3_first, p3_last, "vendor")
     entries_crc = zlib.crc32(bytes(entries)) & 0xFFFFFFFF
 
     primary = gpt_header(1, backup_header_lba, last_usable,
@@ -166,7 +172,7 @@ def write_gpt(path, boot_bytes, root_bytes, p1_start):
         f.write(backup.ljust(SECTOR, b"\x00"))
         f.flush()
 
-    return p1_start, p2_first
+    return p1_start, p2_first, p3_first
 
 
 def _parse_header(buf):
@@ -222,26 +228,30 @@ def verify(path):
                 return first, last, guid
             return None
 
-        p1, p2 = part(0), part(1)
-        if not p1 or not p2:
-            raise ValueError("expected two Linux filesystem partitions")
+        p1, p2, p3 = part(0), part(1), part(2)
+        if not p1 or not p2 or not p3:
+            raise ValueError("expected three Linux filesystem partitions")
         if p2[0] != p1[1] + 1:
             raise ValueError("p2 must follow p1 back to back")
-        if p2[1] > primary["last"]:
+        if p3[0] != p2[1] + 1:
+            raise ValueError("p3 must follow p2 back to back")
+        if p3[1] > primary["last"]:
             raise ValueError("partition exceeds usable LBA range")
-    return p1[0], p2[0]
+    return p1[0], p2[0], p3[0]
 
 
 def selftest():
-    # 64 MiB disk, 4 MiB boot, 8 MiB rootfs — enough to exercise every path.
+    # 64 MiB disk, 4 MiB boot, 8 MiB rootfs, 8 MiB vendor — enough to
+    # exercise every path.
     fd, tmp = tempfile.mkstemp(prefix="mkgpt-selftest-", suffix=".img")
     os.close(fd)
     try:
         with open(tmp, "wb") as f:
             f.truncate(64 * 1024 * 1024)
-        p1, p2 = write_gpt(tmp, 4 * 1024 * 1024, 8 * 1024 * 1024, 32768)
-        v1, v2 = verify(tmp)
-        if (p1, p2) != (v1, v2):
+        p1, p2, p3 = write_gpt(
+            tmp, 4 * 1024 * 1024, 8 * 1024 * 1024, 8 * 1024 * 1024, 32768)
+        v1, v2, v3 = verify(tmp)
+        if (p1, p2, p3) != (v1, v2, v3):
             raise ValueError("selftest offset mismatch")
         # Corruption must be detected.
         with open(tmp, "r+b") as f:
@@ -253,7 +263,8 @@ def selftest():
             pass
         else:
             raise ValueError("CRC check failed to detect a corrupted entry")
-        print("mkgpt selftest OK: p1=%d p2=%d (GPT + CRC + backup verified)" % (p1, p2))
+        print("mkgpt selftest OK: p1=%d p2=%d p3=%d "
+              "(GPT + CRC + backup verified)" % (p1, p2, p3))
     finally:
         os.unlink(tmp)
 
@@ -265,6 +276,7 @@ def main():
     w.add_argument("image")
     w.add_argument("boot_bytes", type=int)
     w.add_argument("root_bytes", type=int)
+    w.add_argument("vendor_bytes", type=int)
     w.add_argument("p1_start", nargs="?", type=int, default=32768)
     v = sub.add_parser("verify")
     v.add_argument("image")
@@ -273,13 +285,15 @@ def main():
 
     try:
         if args.cmd == "write":
-            p1, p2 = write_gpt(args.image, args.boot_bytes,
-                               args.root_bytes, args.p1_start)
+            p1, p2, p3 = write_gpt(args.image, args.boot_bytes,
+                                   args.root_bytes, args.vendor_bytes,
+                                   args.p1_start)
             print("P1_START=%d" % p1)
             print("P2_START=%d" % p2)
+            print("P3_START=%d" % p3)
         elif args.cmd == "verify":
-            p1, p2 = verify(args.image)
-            print("GPT OK: p1=%d p2=%d" % (p1, p2))
+            p1, p2, p3 = verify(args.image)
+            print("GPT OK: p1=%d p2=%d p3=%d" % (p1, p2, p3))
         elif args.cmd == "selftest":
             selftest()
         else:

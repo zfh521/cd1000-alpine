@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the AIC8800D80 SDIO WiFi + UART Bluetooth drivers (unifreq 6.12 tree)
 # as external modules against the vendor 6.12.69 kernel and install them into
-# the rootfs staging directory.
+# the rootfs staging directory (40-rootfs.sh moves that tree into vendor.img).
 #
 # Why external modules (M=) instead of in-tree:
 #   The driver is not part of the pinned rockchip vendor kernel tree. Keeping it
@@ -10,7 +10,8 @@
 #   6.12 compat layer (RWNX_CFG80211_WDEV_API=0, timer_container_of shim), so
 #   no source adaptation is needed.
 #
-# Installed artifacts (all under $RF, which 40-rootfs.sh preserves):
+# Installed artifacts (under $RF; 40-rootfs.sh saves them and restores into
+# the VENDOR staging, so they end up in vendor.img's /lib):
 #   lib/modules/$KREL/extra/{aic8800_sdio_bsp,aic8800_sdio_wlan,hci_aic8800}.ko
 #   lib/firmware/aic8800_sdio/*          (factory CD1000 D80 u02 blobs)
 #

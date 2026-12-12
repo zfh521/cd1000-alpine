@@ -6,10 +6,10 @@
 
 | 项目 | 旧双系统固件 | 本仓库 |
 |---|---|---|
-| 分区 | 22 个（含 system/vendor/oem/userdata/…） | 4 个：`uboot` + `boot`(ext4) + `rootfs`(squashfs 只读) + `userdata`(ext4，overlayfs 可写层) |
+| 分区 | 22 个（含 system/vendor/oem/userdata/…） | 5 个：`uboot` + `boot`(ext4) + `rootfs`(squashfs 只读 Alpine base) + `vendor`(squashfs 只读板级内容) + `userdata`(ext4，overlayfs 可写层) |
 | 启动触发 | p19 `alpine_flag` 里放 `/f` → sysboot p20 `aboot` | U-Boot 直接 `sysboot mmc 0:2 ... /extlinux/extlinux.conf` |
 | U-Boot env | `bootcmd_dhcp` → `boot_android mmc 0` 兜底 | 无 `boot_android`、无 flag 判断 |
-| 根文件系统 | 含 `switch-to-*-linux`、`lib/modules/4.19.232`、独立 `/data` 分区 | Alpine 3.25 (latest-stable) + 6.12.69 模块，只读 squashfs；`apk add` 与配置写入 overlayfs 的 userdata 分区，断电不丢 |
+| 根文件系统 | 含 `switch-to-*-linux`、`lib/modules/4.19.232`、独立 `/data` 分区 | Alpine 3.25 (latest-stable) 只读 squashfs + 独立 `vendor` squashfs 放 6.12.69 模块/固件/板级配置，两层作为 overlayfs lowerdir；`apk add` 与配置写入 userdata 分区，断电不丢 |
 | 打包 | `afptool` + `rkImageMaker`（构建机上本地封包） | CI **直接封好 `update.img`**（`tools/` 里的同一套工具在 runner 上运行），下载即刷 |
 
 ## 分区与启动链
@@ -17,15 +17,18 @@
 ```
 LBA 64        MiniLoaderAll.bin  (TPL+SPL，来自 rkbin)
 LBA 16384     GPT p1  uboot     4M    FIT   uboot.img
-LBA 32768     GPT p2  boot      64M   ext4  /Image /rk3528-cd1000-linux.dtb
-                                      /initramfs /extlinux/extlinux.conf
-LBA 0x28000   GPT p3  rootfs    256M  squashfs 只读（镜像实际约 40~60M）
-LBA 0xa8000   GPT p4  userdata  grow   ext4（首次启动格式化，不封镜像）
+LBA 32768     GPT p2  boot      128M  ext4  /Image /rk3528-cd1000-linux.dtb
+                                      /initramfs /extlinux/extlinux.conf /boot.scr /logo.bmp
+LBA 0x48000   GPT p3  rootfs    256M  squashfs 只读（Alpine minirootfs + OpenRC 引导）
+LBA 0xc8000   GPT p4  vendor    256M  squashfs 只读（全部板级定制内容）
+LBA 0x148000  GPT p5  userdata  grow   ext4（首次启动格式化，不封镜像）
 ```
 
-`boot` 与 `rootfs` 的起始扇区与 `configs/parameter-single.txt` 一致；GPT 分区号为 p1=uboot / p2=boot / p3=rootfs / p4=userdata。U-Boot 的 `bootcmd` 用 `sysboot mmc 0:2` 从 p2 读 extlinux 配置，内核 `root=/dev/mmcblk0p3`（ro，squashfs），initramfs 挂载 p3 为 lowerdir、把 p4 格式化并作为 upperdir/workdir 挂 overlayfs 到 `/`，然后 `switch_root`。
+起始扇区由 `scripts/60-package.sh` 按 `BOOT_SIZE` / `ROOTFS_SIZE` / `VENDOR_SIZE` 动态生成（参考模板 `configs/parameter-single.txt`）；GPT 分区号为 p1=uboot / p2=boot / p3=rootfs / p4=vendor / p5=userdata。U-Boot 的 `bootcmd` 用 `sysboot mmc 0:2` 从 p2 读 extlinux 配置，内核 `root=/dev/mmcblk0p3`（ro，squashfs），initramfs 挂 p3 到 `/lower`、p4 到 `/vendor`，以 `lowerdir=/vendor:/lower` 组成 overlay，把 p5 格式化并作为 upperdir/workdir 挂到 `/`，然后 `switch_root`。
 
-**`apk add` 装的软件和配置放哪**：整个 `/` 都是 overlay，写入 `/usr`、`/etc`、`/lib/apk/db` 的任何文件都会 copy-up 到 p4。重启后仍在；只重刷 p3 squashfs 而保留 p4，已装软件和配置也还在。`update.img` 不含 userdata 镜像，所以逻辑大小只有约百 MB。
+**`vendor` 里放什么**：构建期写进 rootfs 的全部板级定制内容——`rootfs/overlay/` 配置、`apk-world.txt`、离线 apk 仓库 `/var/cache/apk`、6.12.69 内核模块、AIC8800 固件、root 密码。它作为优先级更高的 lowerdir，同名文件覆盖 Alpine base，同名目录（如 `/etc/init.d`）跨层合并，所以运行期路径完全不用改。想改板级配置只需重刷 p4；想升级 Alpine 基础只需重刷 p3。
+
+**`apk add` 装的软件和配置放哪**：整个 `/` 都是 overlay，写入 `/usr`、`/etc`、`/lib/apk/db` 的任何文件都会 copy-up 到 p5。重启后仍在；只重刷 p3/p4 而保留 p5，已装软件和配置也还在。`update.img` 不含 userdata 镜像，所以逻辑大小只有约百 MB。
 
 ## 目录
 
@@ -36,10 +39,10 @@ sources/link-sources.sh     本地构建机软链到已有源码树（src/ 是 l
 patches/kernel|uboot/       5 个补丁（详见各文件头注释）
 board/                      CD1000 板级 DTS；board/logo/ 开机 logo（BMP + 生成脚本 + 说明）
 configs/                    kernel .config、U-Boot defconfig、parameter/package-file 模板
-initramfs/init              initramfs /init（从 cmdline 取 root= 并带 fallback 探测）
+initramfs/init              initramfs /init（root= fallback 探测 + vendor/p5 挂载 + overlay 组合）
 boot/extlinux.conf          sysboot 配置
 boot/boot.cmd               U-Boot 开机脚本源码（显示 logo 后 sysboot；构建时打包成 boot.scr）
-rootfs/overlay/             叠加到 Alpine base 的配置（inittab/tty1/ttyS0/sshd/网络…）
+rootfs/overlay/             板级配置（inittab/tty1/ttyS0/sshd/网络…），进 vendor 分区
 scripts/                    构建流水线（05 → 00→40 + 60 + 70，由 build.sh 编排）
                             05-fetch-rootfs.sh 前置下载并校验 minirootfs（幂等，CI 单独一步 fail-fast）
                             selfcheck.sh 是 CI 预检（bash -n + nounset 反模式 + 可执行位）
@@ -66,7 +69,7 @@ cd <repo>
 | 文件 | 说明 |
 |---|---|
 | `update.img` | **可刷镜像**（70-pack.sh 封好，下载直接用） |
-| `package/Image/` | `MiniLoaderAll.bin`、`uboot.img`、`boot.img`、`rootfs.img`、`parameter.txt`（分包，供检查/重封） |
+| `package/Image/` | `MiniLoaderAll.bin`、`uboot.img`、`boot.img`、`rootfs.img`、`vendor.img`、`parameter.txt`（分包，供检查/重封） |
 | `package/package-file` | afptool 用的清单（纯 `name<TAB>path`，路径相对 `package/`） |
 | `PACK.md` | 刷机命令 + 手动重封方法 + 分区布局 |
 | `Image` / `rk3528-cd1000-linux.dtb` / `initramfs` | 内核与启动文件（另存一份便于取用） |
@@ -84,6 +87,7 @@ CI 不产出 GPT 整盘镜像；`update.img` 由 `70-pack.sh` 在 runner 上直�
 | `build_kernel` | 勾选 | 取消勾选则复用缓存的 `Image` / DTB / `kernel-release.txt` / `lib/modules`，跳过内核编译 |
 | `build_uboot` | 勾选 | 取消勾选则复用缓存的 `MiniLoaderAll.bin` / `uboot.img`，跳过 U-Boot 编译 |
 | `rootfs_size` | `256M` | p3 rootfs 分区大小（squashfs 镜像本身按内容大小，不占满分区） |
+| `vendor_size` | `256M` | p4 vendor 分区大小（同上，板级内容 squashfs 按内容大小） |
 
 - 缓存按“影响该产物的源码 hash”做 key（`actions/cache`）：`manifest.env`、对应补丁目录、板级 DTS/config、构建脚本任一变化都会使缓存失效并强制重编译；源码未变时可放心复用。
 - 取消勾选只是**优先复用缓存**：若对应缓存不存在（例如前几次运行都在 Build 阶段失败、还没来得及存缓存），构建会自动回退到完整编译，不会直接报错，也不会产出缺件镜像。首次成功构建后缓存才会建立，之后取消勾选才真正加速。
@@ -92,9 +96,9 @@ CI 不产出 GPT 整盘镜像；`update.img` 由 `70-pack.sh` 在 runner 上直�
 Ubuntu runner 上：
 
 1. 安装交叉工具链、dtc、e2fsprogs、squashfs-tools、qemu-user-static、zstd 等（**不需要 `gptfdisk`**）；
-2. `40-rootfs.sh` 从 `alpine-uboot-3.25.0-aarch64.tar.gz` 的 `apks/` 生成本地仓库，拷进 rootfs 的 `/var/cache/apk`，只 chroot 装最小的 OpenRC 引导（minirootfs 自带 inittab 会调用 `/sbin/openrc`，但它本身不带 OpenRC），其余包由首启服务 `cd1000-firstboot` 在 p4 overlay 上安装；initramfs 直接解包本地 apk 取得 busybox/mke2fs 及依赖，**不调用 `docker run`**；
+2. `40-rootfs.sh` 从 `alpine-uboot-3.25.0-aarch64.tar.gz` 的 `apks/` 生成本地仓库，只 chroot 装最小的 OpenRC 引导（minirootfs 自带 inittab 会调用 `/sbin/openrc`，但它本身不带 OpenRC），然后把离线仓库连同全部板级内容搬进独立的 `vendor` staging 打成 `vendor.img`；其余包由首启服务 `cd1000-firstboot` 在 p5 overlay 上安装；initramfs 直接解包本地 apk 取得 busybox/mke2fs 及依赖，**不调用 `docker run`**；
 3. `05-fetch-rootfs.sh` / `06-fetch-apks.sh` 作为**独立早期步骤**下载并校验 minirootfs 与 alpine-uboot apk 源（后者只保留 `apks/aarch64`，约 14 MB，并进 CI 缓存）——URL 404 / 校验失败立即报错，不用等内核编译；下载的 tarball 留在 `out/work/` 供后续复用；
-4. `./scripts/build.sh --ci`：按勾选结果复用/编译 U-Boot 与内核，构建 Alpine rootfs 与 initramfs、生成分区镜像；`60-package.sh` 收拢成 `out/package/` 分包 + `package-file` + 动态生成的 `parameter.txt`；`70-pack.sh` 调用 `tools/` 里的 `afptool` + `rkImageMaker` **直接封出 `out/update.img`**；
+4. `./scripts/build.sh --ci`：按勾选结果复用/编译 U-Boot 与内核，构建 Alpine rootfs / vendor 两个 squashfs 与 initramfs、生成分区镜像；`60-package.sh` 收拢成 `out/package/` 分包 + `package-file` + 动态生成的 `parameter.txt`（含 vendor 分区的 mtdparts）；`70-pack.sh` 调用 `tools/` 里的 `afptool` + `rkImageMaker` **直接封出 `out/update.img`**；
 5. 上传两个 Artifact：`cd1000-alpine-<sha>-update-img`（可刷 `update.img`，单独下载）和 `cd1000-alpine-<sha>`（稀疏分包压缩的 `cd1000-alpine.tar.zst` + 说明文件）。
 
 CI 不依赖设备、不依赖任何私有镜像或私有打包服务；全部构建输入都是公开仓库 + 本仓库文件。`tools/` 的两个静态二进制随仓库分发，由 `70-pack.sh` 在 x86-64 runner 上直接调用。
