@@ -10,8 +10,9 @@ WORK_DIR="${WORK_DIR:-$OUT_DIR/work}"
 # copy so a local build never dirties the upstream working trees.
 SRC_DIR="${SRC_DIR:-$WORK_DIR/src}"
 # Staging for the read-only p4 vendor squashfs. Kernel modules (30-kernel.sh),
-# AIC8800 blobs (35-aic8800.sh) and board configuration (45-vendor.sh) all land
-# here, never in the Alpine base staging below. Kept as a shared constant so
+# AIC8800 blobs (35-aic8800.sh) and board configuration + OpenRC bootstrap
+# (45-vendor.sh) all land here, never in the stock Alpine base below. Kept as a
+# shared constant so
 # build.sh's cache checks and the workflow cache paths use the same location.
 VENDOR_STAGE="${VENDOR_STAGE:-$WORK_DIR/vendor}"
 PATCH_KERNEL="$ROOT/patches/kernel"

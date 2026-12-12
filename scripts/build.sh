@@ -103,10 +103,12 @@ fi
 # present, but always (re)installs firmware into the vendor staging.
 "$ROOT/scripts/35-aic8800.sh"
 
-# 40 builds the Alpine base rootfs / initramfs / boot.img and hands the local
-# apk repository to 45, which builds vendor.img independently from the module
-# and firmware tree filled by 30/35 above.
+# 40 packs the STOCK Alpine minirootfs as p3 (no modifications). 42 builds the
+# boot assets (initramfs + boot.img). 45 builds p4 vendor.img from the module
+# and firmware tree filled by 30/35 plus the OpenRC bootstrap, board config
+# and local apk repository. p3 stays pristine; vendor overlays it at boot.
 "$ROOT/scripts/40-rootfs.sh"
+"$ROOT/scripts/42-boot.sh"
 "$ROOT/scripts/45-vendor.sh"
 "$ROOT/scripts/60-package.sh"
 "$ROOT/scripts/70-pack.sh"

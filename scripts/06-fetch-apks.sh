@@ -22,13 +22,16 @@ RESOLVE="$SCRIPT_DIR/extra-apks-resolve.awk"
 APK_DIR="$WORK_DIR/apks/aarch64"
 MANIFEST="$WORK_DIR/apks/extra-apks.manifest"
 # A cache hit is only valid if it still carries every package the initramfs
-# extraction in 40-rootfs.sh depends on AND every extra apk recorded in the
+# extraction in 42-boot.sh depends on AND every extra apk recorded in the
 # manifest. Checking just busybox/e2fsprogs let an incomplete cache (e.g. one
 # saved before libeconf or the Bluetooth stack was needed) pass as a hit.
 REQUIRED_APKS=(
     'busybox-[0-9]*.apk' 'musl-[0-9]*.apk' 'e2fsprogs-[0-9]*.apk'
     'e2fsprogs-libs-*.apk' 'libcom_err-*.apk' 'libblkid-*.apk'
     'libuuid-*.apk' 'libeconf-*.apk'
+    # OpenRC bootstrap: 45-vendor.sh extracts these into the vendor layer
+    # (the stock minirootfs has no /sbin/openrc).
+    'openrc-[0-9]*.apk' 'openrc-user-[0-9]*.apk' 'libcap2-[0-9]*.apk'
 )
 cache_ok=1
 for pat in "${REQUIRED_APKS[@]}"; do

@@ -1,6 +1,6 @@
 # CD1000 standalone Alpine -- U-Boot boot script (source form)
 #
-# This file is turned into boot.scr by scripts/40-rootfs.sh using
+# This file is turned into boot.scr by scripts/42-boot.sh using
 # `mkimage -T script`, then placed in the root of the ext4 boot partition.
 # The default bootcmd (patches/uboot/0002-single-system-bootenv.patch) loads
 # and `source`s it from mmc 0:2 before falling back to a plain sysboot.

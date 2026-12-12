@@ -3,7 +3,7 @@
 # packing notes. 70-pack.sh runs afterwards and produces the flashable
 # update.img on the CI runner. The p5 userdata "grow" partition has no image
 # by design; initramfs creates it on first boot. p4 vendor is a squashfs image
-# built by 40-rootfs.sh and used as the higher-priority overlay lowerdir.
+# built by 45-vendor.sh and used as the higher-priority overlay lowerdir.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 load_manifest

@@ -156,8 +156,9 @@ bootargs 里的 `clk_ignore_unused pd_ignore_unused` 保留为额外保险，但
 **改动**：把构建期写进 rootfs 的全部板级定制内容从 `rootfs.img`（p3）剥离，放进新的 `vendor.img`（p4，squashfs 只读），作为 overlayfs 优先级更高的 lowerdir：
 
 ```
-p3 rootfs.img  = Alpine minirootfs + 最小 OpenRC 引导
-p4 vendor.img  = rootfs/overlay 配置、apk-world.txt、/var/cache/apk 离线仓库、
+p3 rootfs.img  = Alpine 官方 minirootfs 原样（零改动，无 OpenRC）
+p4 vendor.img  = OpenRC 引导(/sbin/openrc,/etc/init.d,/etc/rc.conf)、rootfs/overlay 配置、
+                 apk-world.txt、/var/cache/apk 离线仓库(含 APKINDEX)、
                  /lib/modules、/lib/firmware/aic8800_sdio、root 密码
 p5 userdata    = upperdir/workdir（grow，ext4）
 initramfs: lowerdir=/vendor:/lower, upperdir=/overlay/upper
@@ -165,18 +166,20 @@ initramfs: lowerdir=/vendor:/lower, upperdir=/overlay/upper
 
 连带改动：`manifest.env` 新增 `VENDOR_SIZE=256M`；新增独立脚本 `45-vendor.sh`；`initramfs/init` 挂 p4 到 `/vendor`、p5 由原 p4 顺延；`60-package.sh` 的 mtdparts/package-file/PACK.md/SHA256SUMS 加 vendor；`50-assemble.sh` + `mkgpt.py` 支持第三个分区（verify/selftest 已改为三分区）；workflow 加 `vendor_size` 输入。
 
-**脚本职责再拆分（同日后续改动）**：vendor 构建从 `40-rootfs.sh` 彻底剥离到 `45-vendor.sh`：
-- `30-kernel.sh` / `35-aic8800.sh` 现在把模块与固件**直接**装进 `$WORK_DIR/vendor`（`lib.sh` 中的 `VENDOR_STAGE` 常量），不再写 `$WORK_DIR/rootfs`；workflow 的 kernel cache 路径同步改为 `out/work/vendor/lib/modules` 与 `out/work/vendor/lib/firmware/aic8800_sdio`，`build.sh` 的 cache 完整性检查也改到该路径。
-- `40-rootfs.sh` 只产 Alpine base：解包 minirootfs、chroot 装最小 OpenRC、解 initramfs 所需 apk、打 `boot.img` 与 `rootfs.img`。本地 apk 仓库生成后从 `$RF/var/cache/apk` **移动**到 `$WORK_DIR/apk-repo/apk` 作为交接产物，p3 不再带仓库。
-- `45-vendor.sh` 从 `$VENDOR_STAGE`（30/35 已填好）+ `$WORK_DIR/apk-repo/apk`（40 交接）+ `rootfs/overlay` + `apk-world.txt` 组装，并设置 root 密码（从 `$RF/etc/shadow` 复制后改 hash，保留其他账号）。它**不删** `$VF`，只重建自己拥有的 `etc/`、`usr/share/cd1000/`、`var/cache/apk/` 子树，避免抹掉缓存复用时恢复的模块。
-- `build.sh` 调用顺序：`40-rootfs.sh` → `45-vendor.sh` → `60-package.sh`。两个脚本可独立重跑（前提是前序产物齐备，缺件时 `45` 会显式报错）。
+**脚本职责再拆分（同日后续改动）**：p3 变成纯原始 Alpine 镜像，构建职责按产物彻底分开：
+- `30-kernel.sh` / `35-aic8800.sh` 把模块与固件**直接**装进 `$WORK_DIR/vendor`（`lib.sh` 的 `VENDOR_STAGE`），不写 `$WORK_DIR/rootfs`；workflow 的 kernel cache 路径是 `out/work/vendor/lib/modules` 与 `out/work/vendor/lib/firmware/aic8800_sdio`，`build.sh` 的完整性检查同步。
+- `40-rootfs.sh`（最简）只做两件事：把官方 minirootfs tarball 解包到 `$RF` → `mksquashfs $RF → rootfs.img`。**零改动**：不生成 apk 仓库、不装 OpenRC、不解 initramfs、不打 boot.img。
+- `42-boot.sh`（新增）产出启动载荷：从本地 apk 解 busybox/mke2fs/libeconf 构建 initramfs，把 Image/dtb/initramfs/extlinux.conf/boot.scr(mkimage)+logo 打进 `boot.img`。
+- `45-vendor.sh` 组装 p4：在 `$WORK_DIR/apk-index-root`（`$RF` 的临时副本，不碰 p3 本体）里用 qemu chroot `apk index` 生成仓库；把 `openrc`/`openrc-user`/`libcap2` 三个 apk 解包到临时 root 后，按「OpenRC 默认 → 板级 overlay 覆盖」顺序合并 `/etc`（板级 inittab 等生效，OpenRC 的 init.d/rc.conf 补齐）；加上 apk-world、root 密码（从 `$RF/etc/shadow` 复制后改 hash），最终 `mksquashfs → vendor.img`。它**不删** `$VF` 本体，只重建自己拥有的子树，避免抹掉缓存复用时恢复的模块/固件。
+- `build.sh` 调用顺序：`40-rootfs.sh` → `42-boot.sh` → `45-vendor.sh` → `60-package.sh` → `70-pack.sh`。
 
-**设计要点**：vendor 作为额外 lowerdir 而非挂到 `/vendor` 后改脚本，是因为运行期路径（`/var/cache/apk`、`/usr/share/cd1000`、`/etc/init.d`、`/lib/modules`）完全不用改；overlayfs 会合并同名目录。`/etc/shadow` 从 Alpine base 复制后改 root 密码哈希，避免丢失其他账号。OpenRC 引导必须留在 p3（chroot 装包时要用），本地 apk 仓库先在 `$RF` 里 `apk index` / 引导装包，再搬到 `$VF`。
+**设计要点**：p3 与 vendor 分离后，Alpine 基础镜像完全上游原样，任何板级改动只影响 p4；升级 Alpine 只需重刷 p3。OpenRC 从 vendor 补齐的依据：官方 minirootfs 的 inittab 调用 `/sbin/openrc` 但镜像不含它；openrc apk 自带 rc.conf/init.d/空 runlevels，`.post-install` 在无旧 `rcS.d` 时是 no-op，依赖 `openrc-user`+`libcap2`（都在 apk 缓存），`ifupdown-any` 由 base 自带 `/sbin/ifup` 满足——因此 tar 解包等价 `apk add`。vendor 作为额外 lowerdir 使得 `/var/cache/apk`、`/etc/init.d`、`/lib/modules` 等运行期路径无需改动，overlayfs 合并同名目录。
 
 **待真机验证**（本轮只做静态校验，`bash -n` 全通过、`mkgpt.py selftest` 三分区通过、DTC/缓存未受影响）：
 1. `upgrade_tool UF update.img` 后 `part list mmc 0` 是否出现 5 个分区，p4 名称/尺寸是否为 vendor；
 2. 串口是否出现 `INITRAMFS: lower=... vendor=... upper=...`，没有 `vendor (p4) squashfs mount failed`；
 3. 起来后 `cat /etc/hostname`、`ls /var/cache/apk/aarch64/APKINDEX.tar.gz`、`ls /lib/modules/$(uname -r)/extra/`、`ls /lib/firmware/aic8800_sdio` 是否都能读到（验证跨层合并）；
+3b. **OpenRC 从 vendor 层启动**：`ls -l /sbin/openrc /etc/rc.conf /etc/init.d/rc`、`rc-status` 是否正常列出 runlevels、`rc-service cd1000-firstboot status` 是否能找到服务。若 openrc 报缺 `libcap.so.2`，检查 `/usr/lib/libcap.so.2`（libcap2 apk 已在 vendor 层）；
 4. `rc-service cd1000-firstboot status`、sshd、wlan0/hci0 是否与改造前一致；
 5. 改一处板级配置后只重刷 p4，确认 p5 上已装的包与配置不丢。
 

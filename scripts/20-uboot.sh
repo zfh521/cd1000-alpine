@@ -73,7 +73,7 @@ else
     cp "$LOADER" "$OUT_DIR/MiniLoaderAll.bin"
     cp "$UB/uboot.img" "$OUT_DIR/uboot.img"
 
-    # Save the mkimage built from THIS U-Boot tree for 40-rootfs.sh. It must
+    # Save the mkimage built from THIS U-Boot tree for 42-boot.sh. It must
     # match the device U-Boot's legacy-script format: 2017.09 terminates the
     # script size table with 0xffffffff, host u-boot-tools (2025.01) uses
     # 0x00000000 and makes `source` execute garbage. Cached alongside uboot.img

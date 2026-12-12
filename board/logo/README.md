@@ -73,7 +73,7 @@ sysboot mmc 0:2 any 0x8000000 /extlinux/extlinux.conf
   `source`s `/boot.scr` and falls back to a plain `sysboot` if it is absent —
   so a missing/corrupt script still boots, just without a logo.
 
-`scripts/40-rootfs.sh` builds `boot.scr` with
+`scripts/42-boot.sh` builds `boot.scr` with
 `mkimage -A arm64 -O linux -T script -C none -d boot/boot.cmd` and installs
 `logo.bmp` into the ext4 boot partition.  Only `logo.bmp` is needed;
 `logo_kernel.bmp` is kept for the SDK/resource-img path below.  `BOOT_SIZE`
