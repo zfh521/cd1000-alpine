@@ -104,6 +104,16 @@ log "building cd1000-wdt-feed (watchdog feeder with pretimeout panic)"
 CC="${CROSS_COMPILE}gcc"
 need "$CC"
 mkdir -p "$WORK_DIR/tools-build"
+# Preflight the C library headers BEFORE compiling. A cross compiler installed
+# with --no-install-recommends lacks the target libc dev headers
+# (libc6-dev-arm64-cross): it then falls back to the host's /usr/include and
+# fails with a confusing "bits/libc-header-start.h: No such file". Fail early
+# with an actionable message instead.
+if ! printf '#include <stdio.h>\n#include <unistd.h>\nint main(void){return 0;}\n' \
+        | "$CC" -x c - -o "$WORK_DIR/tools-build/.cc-probe" >/dev/null 2>&1; then
+    die "cross toolchain $CC cannot find target libc headers (stdio.h/unistd.h). Install libc6-dev-arm64-cross (CI: add it to the apt list explicitly; --no-install-recommends drops gcc-aarch64-linux-gnu's recommends)."
+fi
+rm -f "$WORK_DIR/tools-build/.cc-probe"
 # Prefer the toolchain's own linux/watchdog.h; fall back to the kernel tree's
 # uapi header if the CI image lacks linux-libc-dev.
 K_uapi="$SRC_DIR/kernel/include/uapi"

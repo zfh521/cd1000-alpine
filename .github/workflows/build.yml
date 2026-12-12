@@ -69,6 +69,7 @@ jobs:
           sudo apt-get update
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             gcc-aarch64-linux-gnu \
+            libc6-dev-arm64-cross \
             device-tree-compiler u-boot-tools \
             e2fsprogs squashfs-tools rsync patch cpio gzip zstd tar \
             git make bc bison flex libssl-dev libelf-dev libncurses-dev \
