@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Build kernel Image, CD1000 DTB and modules; install modules into rootfs.
+# Build kernel Image, CD1000 DTB and modules; install modules into the vendor
+# staging tree (p4), not the Alpine base rootfs staging.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 load_manifest
@@ -7,7 +8,8 @@ need make
 need sha256sum
 
 K="$SRC_DIR/kernel"
-mkdir -p "$OUT_DIR" "$WORK_DIR/rootfs"
+assert_in_work "$VENDOR_STAGE"
+mkdir -p "$OUT_DIR" "$VENDOR_STAGE"
 cd "$K"
 
 log "configuring kernel ($KERNEL_VERSION)"
@@ -23,10 +25,10 @@ cp "$K/arch/arm64/boot/Image" "$OUT_DIR/Image"
 cp "$K/arch/arm64/boot/dts/rockchip/rk3528-cd1000-linux.dtb" \
    "$OUT_DIR/rk3528-cd1000-linux.dtb"
 
-log "installing modules into rootfs"
+log "installing modules into vendor staging ($VENDOR_STAGE)"
 make ARCH=arm64 CROSS_COMPILE="$CROSS_COMPILE" modules_install \
-     INSTALL_MOD_PATH="$WORK_DIR/rootfs"
-[ -d "$WORK_DIR/rootfs/lib/modules/$KREL" ] || die "modules missing at lib/modules/$KREL"
-rm -f "$WORK_DIR/rootfs/lib/modules/$KREL/build" "$WORK_DIR/rootfs/lib/modules/$KREL/source"
+     INSTALL_MOD_PATH="$VENDOR_STAGE"
+[ -d "$VENDOR_STAGE/lib/modules/$KREL" ] || die "modules missing at $VENDOR_STAGE/lib/modules/$KREL"
+rm -f "$VENDOR_STAGE/lib/modules/$KREL/build" "$VENDOR_STAGE/lib/modules/$KREL/source"
 printf '%s\n' "$KREL" > "$OUT_DIR/kernel-release.txt"
 sha256sum "$OUT_DIR/Image" "$OUT_DIR/rk3528-cd1000-linux.dtb"

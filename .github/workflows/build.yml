@@ -139,8 +139,8 @@ jobs:
             out/Image
             out/rk3528-cd1000-linux.dtb
             out/kernel-release.txt
-            out/work/rootfs/lib/modules
-            out/work/rootfs/lib/firmware/aic8800_sdio
+            out/work/vendor/lib/modules
+            out/work/vendor/lib/firmware/aic8800_sdio
           key: cd1000-kernel-${{ env.KE_HASH }}-${{ github.run_id }}
           restore-keys: cd1000-kernel-${{ env.KE_HASH }}-
 
@@ -165,8 +165,8 @@ jobs:
             out/Image
             out/rk3528-cd1000-linux.dtb
             out/kernel-release.txt
-            out/work/rootfs/lib/modules
-            out/work/rootfs/lib/firmware/aic8800_sdio
+            out/work/vendor/lib/modules
+            out/work/vendor/lib/firmware/aic8800_sdio
           key: cd1000-kernel-${{ env.KE_HASH }}-${{ github.run_id }}
 
       - name: Compress sub-images

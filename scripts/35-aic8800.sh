@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the AIC8800D80 SDIO WiFi + UART Bluetooth drivers (unifreq 6.12 tree)
-# as external modules against the vendor 6.12.69 kernel and install them into
-# the rootfs staging directory (40-rootfs.sh moves that tree into vendor.img).
+# as external modules against the vendor 6.12.69 kernel and install them
+# directly into the vendor staging tree (the p4 squashfs built by 45-vendor.sh).
 #
 # Why external modules (M=) instead of in-tree:
 #   The driver is not part of the pinned rockchip vendor kernel tree. Keeping it
@@ -10,14 +10,13 @@
 #   6.12 compat layer (RWNX_CFG80211_WDEV_API=0, timer_container_of shim), so
 #   no source adaptation is needed.
 #
-# Installed artifacts (under $RF; 40-rootfs.sh saves them and restores into
-# the VENDOR staging, so they end up in vendor.img's /lib):
+# Installed artifacts (all under $VENDOR_STAGE, packed into p4 by 45-vendor.sh):
 #   lib/modules/$KREL/extra/{aic8800_sdio_bsp,aic8800_sdio_wlan,hci_aic8800}.ko
 #   lib/firmware/aic8800_sdio/*          (factory CD1000 D80 u02 blobs)
 #
 # Kernel-cache reuse: when build_kernel=false the ko files are already present
-# in the restored lib/modules tree. We detect that and only (re)install them
-# when the built kernel tree is available; firmware is always (re)installed.
+# in the restored vendor tree. We detect that and only (re)install them when
+# the built kernel tree is available; firmware is always (re)installed.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 load_manifest
@@ -25,7 +24,8 @@ need make
 need sha256sum
 
 K="$SRC_DIR/kernel"
-RF="$WORK_DIR/rootfs"
+VF="$VENDOR_STAGE"
+assert_in_work "$VF"
 DRV="$ROOT/drivers/aic8800"
 TARBALL="$DRV/aic8800-sdio.tar.gz"
 FWDIR="$DRV/firmware"
@@ -50,21 +50,21 @@ fw_patch_table_8800d80_u02.bin
 lmacfw_rf_8800d80_u02.bin
 "
 
-log "installing AIC8800 D80 firmware into rootfs"
-maybe_sudo mkdir -p "$RF/lib/firmware/aic8800_sdio"
+log "installing AIC8800 D80 firmware into vendor staging"
+maybe_sudo mkdir -p "$VF/lib/firmware/aic8800_sdio"
 for f in $FIRMWARES; do
     [ -f "$FWDIR/$f" ] || die "missing firmware blob: $FWDIR/$f"
-    maybe_sudo cp "$FWDIR/$f" "$RF/lib/firmware/aic8800_sdio/$f"
+    maybe_sudo cp "$FWDIR/$f" "$VF/lib/firmware/aic8800_sdio/$f"
 done
-FIRMWARE_COUNT="$(find "$RF/lib/firmware/aic8800_sdio" -type f | wc -l | tr -d ' ')"
+FIRMWARE_COUNT="$(find "$VF/lib/firmware/aic8800_sdio" -type f | wc -l | tr -d ' ')"
 log "firmware installed: $FIRMWARE_COUNT files"
 
 # --- modules: build only when kernel build tree is present ------------------
 # A cached kernel restores lib/modules but not the build tree. In that case the
 # three ko files are already in lib/modules/$KREL/extra; verify and skip.
-KO_BSP="$RF/lib/modules/$KREL/extra/aic8800_sdio_bsp.ko"
-KO_WLAN="$RF/lib/modules/$KREL/extra/aic8800_sdio_wlan.ko"
-KO_BT="$RF/lib/modules/$KREL/extra/hci_aic8800.ko"
+KO_BSP="$VF/lib/modules/$KREL/extra/aic8800_sdio_bsp.ko"
+KO_WLAN="$VF/lib/modules/$KREL/extra/aic8800_sdio_wlan.ko"
+KO_BT="$VF/lib/modules/$KREL/extra/hci_aic8800.ko"
 
 if [ ! -d "$K/scripts" ] || [ ! -f "$K/Module.symvers" ]; then
     log "kernel build tree absent (cache reuse); checking cached AIC8800 modules"
@@ -110,8 +110,8 @@ for ko in "$SRC_BSP" "$SRC_WLAN" "$SRC_BT"; do
     [ -f "$ko" ] || die "expected module not built: $ko"
 done
 
-log "installing modules into rootfs ($KREL/extra)"
-maybe_sudo mkdir -p "$RF/lib/modules/$KREL/extra"
+log "installing modules into vendor staging ($KREL/extra)"
+maybe_sudo mkdir -p "$VF/lib/modules/$KREL/extra"
 maybe_sudo cp "$SRC_BSP" "$KO_BSP"
 maybe_sudo cp "$SRC_WLAN" "$KO_WLAN"
 maybe_sudo cp "$SRC_BT" "$KO_BT"
@@ -120,7 +120,7 @@ maybe_sudo cp "$SRC_BT" "$KO_BT"
 # depmod may be absent on the host; the wireless init script insmods by absolute
 # path in explicit order, so this is best-effort only.
 if command -v depmod >/dev/null 2>&1; then
-    depmod -b "$RF" "$KREL" 2>/dev/null || log "depmod skipped (not critical; explicit insmod order is used)"
+    depmod -b "$VF" "$KREL" 2>/dev/null || log "depmod skipped (not critical; explicit insmod order is used)"
 else
     log "depmod unavailable (not critical; explicit insmod order is used)"
 fi

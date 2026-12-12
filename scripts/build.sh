@@ -9,7 +9,7 @@
 #
 # BUILD_UBOOT / BUILD_KERNEL (default 1) let CI reuse cached bootloader/kernel
 # artifacts instead of recompiling. The workflow restores them into $OUT_DIR
-# and $WORK_DIR/rootfs before this script runs. Local builds leave them at 1.
+# and $VENDOR_STAGE before this script runs. Local builds leave them at 1.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
@@ -31,7 +31,7 @@ kernel_cache_complete() {
     [ -f "$OUT_DIR/kernel-release.txt" ] || return 1
     local krel
     krel="$(cat "$OUT_DIR/kernel-release.txt")"
-    [ -d "$WORK_DIR/rootfs/lib/modules/$krel" ]
+    [ -d "$VENDOR_STAGE/lib/modules/$krel" ]
 }
 
 MODE="${1:---ci}"
@@ -95,16 +95,19 @@ else
     [ -f "$OUT_DIR/rk3528-cd1000-linux.dtb" ] || die "cached DTB missing (cache miss?)"
     [ -f "$OUT_DIR/kernel-release.txt" ] || die "cached kernel-release.txt missing (cache miss?)"
     KREL="$(cat "$OUT_DIR/kernel-release.txt")"
-    [ -d "$WORK_DIR/rootfs/lib/modules/$KREL" ] || die "cached modules missing at lib/modules/$KREL (cache miss?)"
+    [ -d "$VENDOR_STAGE/lib/modules/$KREL" ] || die "cached modules missing at $VENDOR_STAGE/lib/modules/$KREL (cache miss?)"
 fi
 
 # Out-of-tree AIC8800 SDIO WiFi + UART BT modules and firmware. Runs for both
-# fresh and cached kernels: it builds the ko only when the kernel build tree is
-# present, but always (re)installs the firmware blobs into the rootfs staging
-# (40-rootfs.sh later relocates the whole modules/firmware tree to vendor.img).
+# fresh and cached kernels: builds the ko only when the kernel build tree is
+# present, but always (re)installs firmware into the vendor staging.
 "$ROOT/scripts/35-aic8800.sh"
 
+# 40 builds the Alpine base rootfs / initramfs / boot.img and hands the local
+# apk repository to 45, which builds vendor.img independently from the module
+# and firmware tree filled by 30/35 above.
 "$ROOT/scripts/40-rootfs.sh"
+"$ROOT/scripts/45-vendor.sh"
 "$ROOT/scripts/60-package.sh"
 "$ROOT/scripts/70-pack.sh"
 

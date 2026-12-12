@@ -163,7 +163,13 @@ p5 userdata    = upperdir/workdir（grow，ext4）
 initramfs: lowerdir=/vendor:/lower, upperdir=/overlay/upper
 ```
 
-连带改动：`manifest.env` 新增 `VENDOR_SIZE=256M`；`40-rootfs.sh` 拆出 `$VF` staging 并产出两个 squashfs；`initramfs/init` 挂 p4 到 `/vendor`、p5 由原 p4 顺延；`60-package.sh` 的 mtdparts/package-file/PACK.md/SHA256SUMS 加 vendor；`50-assemble.sh` + `mkgpt.py` 支持第三个分区（verify/selftest 已改为三分区）；workflow 加 `vendor_size` 输入。
+连带改动：`manifest.env` 新增 `VENDOR_SIZE=256M`；新增独立脚本 `45-vendor.sh`；`initramfs/init` 挂 p4 到 `/vendor`、p5 由原 p4 顺延；`60-package.sh` 的 mtdparts/package-file/PACK.md/SHA256SUMS 加 vendor；`50-assemble.sh` + `mkgpt.py` 支持第三个分区（verify/selftest 已改为三分区）；workflow 加 `vendor_size` 输入。
+
+**脚本职责再拆分（同日后续改动）**：vendor 构建从 `40-rootfs.sh` 彻底剥离到 `45-vendor.sh`：
+- `30-kernel.sh` / `35-aic8800.sh` 现在把模块与固件**直接**装进 `$WORK_DIR/vendor`（`lib.sh` 中的 `VENDOR_STAGE` 常量），不再写 `$WORK_DIR/rootfs`；workflow 的 kernel cache 路径同步改为 `out/work/vendor/lib/modules` 与 `out/work/vendor/lib/firmware/aic8800_sdio`，`build.sh` 的 cache 完整性检查也改到该路径。
+- `40-rootfs.sh` 只产 Alpine base：解包 minirootfs、chroot 装最小 OpenRC、解 initramfs 所需 apk、打 `boot.img` 与 `rootfs.img`。本地 apk 仓库生成后从 `$RF/var/cache/apk` **移动**到 `$WORK_DIR/apk-repo/apk` 作为交接产物，p3 不再带仓库。
+- `45-vendor.sh` 从 `$VENDOR_STAGE`（30/35 已填好）+ `$WORK_DIR/apk-repo/apk`（40 交接）+ `rootfs/overlay` + `apk-world.txt` 组装，并设置 root 密码（从 `$RF/etc/shadow` 复制后改 hash，保留其他账号）。它**不删** `$VF`，只重建自己拥有的 `etc/`、`usr/share/cd1000/`、`var/cache/apk/` 子树，避免抹掉缓存复用时恢复的模块。
+- `build.sh` 调用顺序：`40-rootfs.sh` → `45-vendor.sh` → `60-package.sh`。两个脚本可独立重跑（前提是前序产物齐备，缺件时 `45` 会显式报错）。
 
 **设计要点**：vendor 作为额外 lowerdir 而非挂到 `/vendor` 后改脚本，是因为运行期路径（`/var/cache/apk`、`/usr/share/cd1000`、`/etc/init.d`、`/lib/modules`）完全不用改；overlayfs 会合并同名目录。`/etc/shadow` 从 Alpine base 复制后改 root 密码哈希，避免丢失其他账号。OpenRC 引导必须留在 p3（chroot 装包时要用），本地 apk 仓库先在 `$RF` 里 `apk index` / 引导装包，再搬到 `$VF`。
 
