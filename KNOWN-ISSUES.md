@@ -181,6 +181,7 @@ initramfs: lowerdir=/vendor:/lower, upperdir=/overlay/upper
 3. 起来后 `cat /etc/hostname`、`ls /var/cache/apk/aarch64/APKINDEX.tar.gz`、`ls /lib/modules/$(uname -r)/extra/`、`ls /lib/firmware/aic8800_sdio` 是否都能读到（验证跨层合并）；
 3b. **OpenRC 从 vendor 层启动**：`ls -l /sbin/openrc /etc/rc.conf /etc/init.d/rc`、`rc-status` 是否正常列出 runlevels、`rc-service cd1000-firstboot status` 是否能找到服务。若 openrc 报缺 `libcap.so.2`，检查 `/usr/lib/libcap.so.2`（libcap2 apk 已在 vendor 层）；
 4. `rc-service cd1000-firstboot status`、sshd、wlan0/hci0 是否与改造前一致；
+4b. **硬件 watchdog 喂狗**：`rc-service cd1000-watchdog status` 应为 started，`ps | grep watchdog` 看到 busybox watchdog 进程，`cat /sys/class/watchdog/watchdog0/state` 为 `active`（或 `timeleft` 在倒数）；若服务报 `no writable watchdog device`，检查 DTS `&wdt` 是否 okay、内核 `CONFIG_DW_WATCHDOG=y`、`/dev/watchdog*` 节点是否由 devtmpfs 生成。
 5. 改一处板级配置后只重刷 p4，确认 p5 上已装的包与配置不丢。
 
 **风险**：`mtdparts` 里 vendor 分区名为 `vendor`，与 Android 原厂分区同名但语义不同；Rockchip `afptool` 对 `package-file` 中 `vendor` 条目 + `userdata:grow` 的组合尚未在真机封包验证过。另外 `manifest.env` 变化会让 `UB_HASH`/`KE_HASH` 失效，首次触发 workflow 实际会全量重建（即使不勾 `build_kernel`/`build_uboot`）。

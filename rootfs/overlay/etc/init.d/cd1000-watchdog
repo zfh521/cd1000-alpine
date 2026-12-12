@@ -1,0 +1,68 @@
+#!/sbin/openrc-run
+# CD1000 hardware watchdog feeder.
+#
+# The DesignWare watchdog (watchdog@ffac0000, snps,dw-wdt) is enabled in the
+# board DTS and its driver is built into the kernel. A bootloader that left the
+# watchdog running is kept alive by the kernel
+# (CONFIG_WATCHDOG_HANDLE_BOOT_ENABLED=y) until /dev/watchdog is opened; from
+# that moment THIS service owns the feeding. If userspace wedges, the heartbeat
+# stops and the hardware resets the SoC.
+#
+# Kept in the vendor layer (not p3) so the Alpine base stays stock. busybox is
+# already in the base image, so no extra apk package is required.
+name="CD1000 hardware watchdog"
+description="Feed /dev/watchdog so a userspace lockup forces a hardware reset"
+
+# Heartbeat must be well inside the hardware timeout. The DTS sets no
+# timeout-sec, so dw_wdt uses its driver default (>= 30s); 10s is safe.
+HEARTBEAT=10
+pidfile="/run/cd1000-watchdog.pid"
+
+depend() {
+    need localmount
+    # Start feeding as early as possible: the kernel only covers the gap while
+    # nobody has opened /dev/watchdog yet.
+    before cd1000-firstboot
+}
+
+_pick_device() {
+    local d
+    for d in /dev/watchdog /dev/watchdog0; do
+        [ -w "$d" ] && { printf '%s' "$d"; return 0; }
+    done
+    return 1
+}
+
+start() {
+    local dev
+    dev="$(_pick_device)" || {
+        eerror "no writable watchdog device (/dev/watchdog, /dev/watchdog0)"
+        return 1
+    }
+    ebegin "Feeding hardware watchdog $dev every ${HEARTBEAT}s"
+    # -F keeps busybox in the foreground so start-stop-daemon can background
+    # it and track the exact PID in $pidfile for a clean stop.
+    start-stop-daemon --start --quiet --background --make-pidfile \
+        --pidfile "$pidfile" --exec /bin/busybox \
+        -- watchdog -F -T "$HEARTBEAT" "$dev"
+    eend $?
+}
+
+stop() {
+    ebegin "Stopping hardware watchdog feeder"
+    start-stop-daemon --stop --quiet --pidfile "$pidfile" --exec /bin/busybox
+    eend $?
+}
+
+status() {
+    # Explicit status: the service has no `command=` variable (we launch
+    # busybox with an applet argument), so rely on the pidfile instead of
+    # OpenRC's default command-based detection.
+    if [ -f "$pidfile" ] && start-stop-daemon --status --pidfile "$pidfile" \
+        --exec /bin/busybox >/dev/null 2>&1; then
+        einfo "status: started ($(cat "$pidfile"))"
+        return 0
+    fi
+    einfo "status: stopped"
+    return 3
+}

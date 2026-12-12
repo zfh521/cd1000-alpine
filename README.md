@@ -26,7 +26,7 @@ LBA 0x148000  GPT p5  userdata  grow   ext4（首次启动格式化，不封镜�
 
 起始扇区由 `scripts/60-package.sh` 按 `BOOT_SIZE` / `ROOTFS_SIZE` / `VENDOR_SIZE` 动态生成（参考模板 `configs/parameter-single.txt`）；GPT 分区号为 p1=uboot / p2=boot / p3=rootfs / p4=vendor / p5=userdata。U-Boot 的 `bootcmd` 用 `sysboot mmc 0:2` 从 p2 读 extlinux 配置，内核 `root=/dev/mmcblk0p3`（ro，squashfs），initramfs 挂 p3 到 `/lower`、p4 到 `/vendor`，以 `lowerdir=/vendor:/lower` 组成 overlay，把 p5 格式化并作为 upperdir/workdir 挂到 `/`，然后 `switch_root`。
 
-**`vendor` 里放什么**：构建期加进系统的全部内容——`rootfs/overlay/` 配置、`apk-world.txt`、离线 apk 仓库 `/var/cache/apk`、6.12.69 内核模块、AIC8800 固件、root 密码，以及 **OpenRC 引导**（官方 minirootfs 的 inittab 会调用 `/sbin/openrc`，但镜像本身不带 OpenRC，所以从 vendor 层补齐 `/sbin/openrc` + `/etc/init.d/` + `/etc/rc.conf`）。它作为优先级更高的 lowerdir，同名文件覆盖 Alpine base，同名目录（如 `/etc/init.d`）跨层合并，所以运行期路径完全不用改。p3 是原汁原味的 Alpine 官方镜像；想改板级配置只需重刷 p4，想升级 Alpine 基础只需重刷 p3。
+**`vendor` 里放什么**：构建期加进系统的全部内容——`rootfs/overlay/` 配置（含 `cd1000-watchdog`/`cd1000-wireless`/`cd1000-firstboot` 等 OpenRC 服务）、`apk-world.txt`、离线 apk 仓库 `/var/cache/apk`、6.12.69 内核模块、AIC8800 固件、root 密码，以及 **OpenRC 引导**（官方 minirootfs 的 inittab 会调用 `/sbin/openrc`，但镜像本身不带 OpenRC，所以从 vendor 层补齐 `/sbin/openrc` + `/etc/init.d/` + `/etc/rc.conf`）。它作为优先级更高的 lowerdir，同名文件覆盖 Alpine base，同名目录（如 `/etc/init.d`）跨层合并，所以运行期路径完全不用改。p3 是原汁原味的 Alpine 官方镜像；想改板级配置只需重刷 p4，想升级 Alpine 基础只需重刷 p3。
 
 **`apk add` 装的软件和配置放哪**：整个 `/` 都是 overlay，写入 `/usr`、`/etc`、`/lib/apk/db` 的任何文件都会 copy-up 到 p5。重启后仍在；只重刷 p3/p4 而保留 p5，已装软件和配置也还在。`update.img` 不含 userdata 镜像，所以逻辑大小只有约百 MB。
 
@@ -42,7 +42,8 @@ configs/                    kernel .config、U-Boot defconfig、parameter/packag
 initramfs/init              initramfs /init（root= fallback 探测 + vendor/p5 挂载 + overlay 组合）
 boot/extlinux.conf          sysboot 配置
 boot/boot.cmd               U-Boot 开机脚本源码（显示 logo 后 sysboot；构建时打包成 boot.scr）
-rootfs/overlay/             板级配置（inittab/tty1/ttyS0/sshd/网络…），进 vendor 分区
+rootfs/overlay/             板级配置（inittab/tty1/ttyS0/sshd/网络…）+ OpenRC 服务
+                            （cd1000-watchdog 硬件喂狗、cd1000-wireless、cd1000-firstboot），进 vendor 分区
 scripts/                    构建流水线（05/06 → 00→30→35 → 40 → 42 → 45 → 60 → 70，由 build.sh 编排）
                             40-rootfs.sh 只解包官方 minirootfs → rootfs.img（p3，零改动）
                             42-boot.sh 产 initramfs + boot.img（启动载荷，p2）
@@ -105,6 +106,10 @@ Ubuntu runner 上：
 5. 上传两个 Artifact：`cd1000-alpine-<sha>-update-img`（可刷 `update.img`，单独下载）和 `cd1000-alpine-<sha>`（稀疏分包压缩的 `cd1000-alpine.tar.zst` + 说明文件）。
 
 CI 不依赖设备、不依赖任何私有镜像或私有打包服务；全部构建输入都是公开仓库 + 本仓库文件。`tools/` 的两个静态二进制随仓库分发，由 `70-pack.sh` 在 x86-64 runner 上直接调用。
+
+## 硬件 watchdog
+
+DTS 里 `&wdt { status = "okay"; }` 启用了 DesignWare  watchdog（`watchdog@ffac0000`），内核配置 `CONFIG_WATCHDOG/CORE/DW_WATCHDOG/HANDLE_BOOT_ENABLED=y`。**用户态喂狗**由 vendor 层的 OpenRC 服务 `cd1000-watchdog`（`default` runlevel）承担：启动后开 `/dev/watchdog`（回退 `/dev/watchdog0`），用 busybox `watchdog -F -T 10` 每 10 秒喂一次；用户态卡死则心跳停止，硬件复位整机。`CONFIG_WATCHDOG_HANDLE_BOOT_ENABLED=y` 负责在内核接管到服务启动之间兜住 bootloader 遗留的狗。服务脚本在 `rootfs/overlay/etc/init.d/`，随 overlay 一起进 vendor.img，p3 保持原样。真机验证：`rc-service cd1000-watchdog status`、`cat /sys/class/watchdog/watchdog0/state` 应为 `active`。
 
 ## 刷机
 
