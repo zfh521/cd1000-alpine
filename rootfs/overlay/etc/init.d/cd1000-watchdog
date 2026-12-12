@@ -1,25 +1,33 @@
 #!/sbin/openrc-run
-# CD1000 hardware watchdog feeder.
+# CD1000 hardware watchdog feeder with pretimeout panic.
 #
 # The DesignWare watchdog (watchdog@ffac0000, snps,dw-wdt) is enabled in the
 # board DTS and its driver is built into the kernel. A bootloader that left the
 # watchdog running is kept alive by the kernel
 # (CONFIG_WATCHDOG_HANDLE_BOOT_ENABLED=y) until /dev/watchdog is opened; from
-# that moment THIS service owns the feeding. If userspace wedges, the heartbeat
-# stops and the hardware resets the SoC.
+# that moment THIS service owns the feeding. If userspace wedges, the
+# heartbeat stops and the watchdog fires a two-stage sequence:
+#   1) pretimeout IRQ (~30s) -> CONFIG_WATCHDOG_PRETIMEOUT_GOV_PANIC -> panic()
+#      -> kmsg_dump writes a FULL dmesg-ramoops into /sys/fs/pstore
+#      -> kernel.panic=10 reboots
+#   2) hardware reset (~60s) as fail-safe if the panic path itself wedges.
 #
-# Kept in the vendor layer (not p3) so the Alpine base stays stock. busybox is
-# already in the base image, so no extra apk package is required.
+# This is the NMI-independent replacement for the hardlockup detector, which
+# is permanently disabled on this SoC ("NMI not fully supported", no buddy
+# implementation in this kernel). The watchdog IRQ (GIC SPI 60) is edge
+# triggered and works independently of perf/NMI.
+#
+# Kept in the vendor layer (not p3) so the Alpine base stays stock.
 name="CD1000 hardware watchdog"
-description="Feed /dev/watchdog so a userspace lockup forces a hardware reset"
+description="Feed /dev/watchdog with pretimeout panic so a lockup leaves a pstore dump"
 
-# -T is the HARDWARE TIMEOUT, -t is how often we ping it. Keep the ping at 10s
-# but give the kernel ~60s to react before the SoC is reset: with
-# watchdog_thresh=10 a hardlockup needs ~20s to be detected, then panic
-# writes kmsg_dump into ramoops, then kernel.panic=10 reboots. A 10s hardware
-# timeout used to win that race and reset before any pstore record was made.
+# Hardware reset deadline, ping interval, and first-stage (panic) deadline.
+# dw_wdt's two-stage mode makes the effective panic point ~TIMEOUT/2; the
+# driver ignores the exact pretimeout value and derives it from TOP.
 WATCHDOG_TIMEOUT=60
 HEARTBEAT=10
+PRERETIMEOUT=30
+FEEDER=/usr/local/sbin/cd1000-wdt-feed
 pidfile="/run/cd1000-watchdog.pid"
 
 depend() {
@@ -43,19 +51,20 @@ start() {
         eerror "no writable watchdog device (/dev/watchdog, /dev/watchdog0)"
         return 1
     }
-    ebegin "Feeding hardware watchdog $dev every ${HEARTBEAT}s (timeout ${WATCHDOG_TIMEOUT}s)"
-    # -F keeps busybox in the foreground so start-stop-daemon can background
-    # it and track the exact PID in $pidfile for a clean stop.
-    # -T = hardware timeout (reboot deadline), -t = ping interval.
+    if [ ! -x "$FEEDER" ]; then
+        eerror "missing $FEEDER (vendor build did not include cd1000-wdt-feed)"
+        return 1
+    fi
+    ebegin "Feeding hardware watchdog $dev (reset ${WATCHDOG_TIMEOUT}s, panic ~${PRERETIMEOUT}s, ping ${HEARTBEAT}s)"
     start-stop-daemon --start --quiet --background --make-pidfile \
-        --pidfile "$pidfile" --exec /bin/busybox \
-        -- watchdog -F -T "$WATCHDOG_TIMEOUT" -t "$HEARTBEAT" "$dev"
+        --pidfile "$pidfile" --exec "$FEEDER" \
+        -- "$dev" "$WATCHDOG_TIMEOUT" "$HEARTBEAT" "$PRERETIMEOUT"
     eend $?
 }
 
 stop() {
     ebegin "Stopping hardware watchdog feeder"
-    start-stop-daemon --stop --quiet --pidfile "$pidfile" --exec /bin/busybox
+    start-stop-daemon --stop --quiet --pidfile "$pidfile" --exec "$FEEDER"
     eend $?
 }
 

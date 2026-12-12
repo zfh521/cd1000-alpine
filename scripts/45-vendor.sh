@@ -96,6 +96,28 @@ maybe_sudo cp -a "$ORCROOT/etc/." "$VF/etc/"
 [ -d "$ORCROOT/usr" ]  && maybe_sudo cp -a "$ORCROOT/usr/."  "$VF/usr/"
 maybe_sudo cp -a "$ROOT/rootfs/overlay/." "$VF/"
 
+log "building cd1000-wdt-feed (watchdog feeder with pretimeout panic)"
+# The stock busybox watchdog applet cannot set WDIOC_SETPRETIMEOUT. A tiny
+# static helper opens /dev/watchdog, arms a pretimeout (which makes dw_wdt
+# raise a first-stage IRQ -> kernel panic governor -> dmesg-ramoops in pstore)
+# and pings forever. Static so it runs on the musl-based Alpine rootfs.
+CC="${CROSS_COMPILE}gcc"
+need "$CC"
+mkdir -p "$WORK_DIR/tools-build"
+# Prefer the toolchain's own linux/watchdog.h; fall back to the kernel tree's
+# uapi header if the CI image lacks linux-libc-dev.
+K_uapi="$SRC_DIR/kernel/include/uapi"
+if echo '#include <linux/watchdog.h>' | "$CC" -E - >/dev/null 2>&1; then
+    WDT_INC=""
+else
+    WDT_INC="-I$K_uapi"
+fi
+"$CC" -O2 -static $WDT_INC -o "$WORK_DIR/tools-build/cd1000-wdt-feed" \
+    "$ROOT/tools/cd1000-wdt-feed.c"
+maybe_sudo install -m 0755 "$WORK_DIR/tools-build/cd1000-wdt-feed" \
+    "$VF/usr/local/sbin/cd1000-wdt-feed"
+file "$WORK_DIR/tools-build/cd1000-wdt-feed" 2>/dev/null || true
+
 maybe_sudo mkdir -p "$VF/usr/share/cd1000/overlay"
 maybe_sudo cp -a "$ROOT/rootfs/overlay/." "$VF/usr/share/cd1000/overlay/"
 maybe_sudo cp "$ROOT/rootfs/apk-world.txt" "$VF/usr/share/cd1000/apk-world.txt"

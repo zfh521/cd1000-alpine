@@ -109,9 +109,13 @@ CI 不依赖设备、不依赖任何私有镜像或私有打包服务；全部�
 
 ## 硬件 watchdog
 
-DTS 里 `&wdt { status = "okay"; }` 启用了 DesignWare watchdog（`watchdog@ffac0000`），内核配置 `CONFIG_WATCHDOG/CORE/DW_WATCHDOG/HANDLE_BOOT_ENABLED/NOWAYOUT=y`。`NOWAYOUT` 表示一旦打开 `/dev/watchdog` 就无法靠 close 停狗，只有硬件复位能停——防止喂狗进程意外退出时把狗一起关掉。**用户态喂狗**由 vendor 层的 OpenRC 服务 `cd1000-watchdog`（`default` runlevel）承担：启动后开 `/dev/watchdog`（回退 `/dev/watchdog0`），用 busybox `watchdog -F -T 60 -t 10` 每 10 秒喂一次、**硬件超时 60 秒**；用户态卡死则心跳停止，硬件复位整机。
+DTS 里 `&wdt { status = "okay"; }` 启用了 DesignWare watchdog（`watchdog@ffac0000`），内核配置 `CONFIG_WATCHDOG/CORE/DW_WATCHDOG/HANDLE_BOOT_ENABLED/NOWAYOUT=y`。`NOWAYOUT` 表示一旦打开 `/dev/watchdog` 就无法靠 close 停狗，只有硬件复位能停——防止喂狗进程意外退出时把狗一起关掉。`CONFIG_WATCHDOG_HANDLE_BOOT_ENABLED=y` 负责在内核接管到服务启动之间兜住 bootloader 遗留的狗。
 
-超时从 10s 放宽到 60s 是为了让内核先把 panic 写进 pstore：`watchdog_thresh=10` 下 hardlockup 检测约需 20s，panic 写 `kmsg_dump()`，再 `panic=10` 重启——如果硬件狗 10s 就复位，会抢在 panic 之前，导致永远只有 `console-ramoops-0` 而没有 `dmesg-ramoops-*`。`CONFIG_WATCHDOG_HANDLE_BOOT_ENABLED=y` 负责在内核接管到服务启动之间兜住 bootloader 遗留的狗。服务脚本在 `rootfs/overlay/etc/init.d/`，随 overlay 一起进 vendor.img，p3 保持原样。真机验证：`rc-service cd1000-watchdog status`、`cat /sys/class/watchdog/watchdog0/state` 应为 `active`；`timeout` 应为 60。
+**用户态喂狗 + pretimeout panic**：vendor 层的 OpenRC 服务 `cd1000-watchdog`（`default` runlevel）用自编译的 `cd1000-wdt-feed`（`tools/cd1000-wdt-feed.c`，`45-vendor.sh` 里 `$CROSS_COMPILE gcc -static` 编进 `/usr/local/sbin/`；静态链接以适配 musl）开 `/dev/watchdog`，通过 `WDIOC_SETPRETIMEOUT` 启用 dw_wdt 的两段式 IRQ 模式，每 10 秒喂一次。喂狗停后时序：**① ~30s 第一段超时触发 pretimeout IRQ（GIC SPI 60，边沿触发，独立于 NMI/perf）→ `CONFIG_WATCHDOG_PRETIMEOUT_GOV_PANIC` 默认 governor → `panic()` → `kmsg_dump()` 写完整 `dmesg-ramoops` 进 pstore → `panic=10` 自动重启；② ~60s 第二段硬件复位兜底**（panic 路径自身卡死时）。
+
+**为什么不用 hardlockup**：真机证实 `watchdog: NMI not fully supported` + `Hard watchdog permanently disabled`，且本内核 `kernel/watchdog_hld.c` 只有 perf-NMI 实现、**根本没有 buddy 代码**（`CONFIG_HARDLOCKUP_DETECTOR_PREFER_BUDDY` 是空选项），所以 `hardlockup_panic=1` 永远不会触发——第 4 次冻结后 pstore 只有 `console-ramoops-0`、无 `dmesg-ramoops` 即为证。pretimeout watchdog 是本 SoC 上唯一不依赖 NMI 的自动 panic 抓现场手段。
+
+服务脚本在 `rootfs/overlay/etc/init.d/`，随 overlay 一起进 vendor.img，p3 保持原样。真机验证：`rc-service cd1000-watchdog status`、`cat /sys/class/watchdog/watchdog0/state` 应为 `active`，`options` 含 `0x200`（WDIOF_PRETIMEOUT）、`pretimeout` 非 0、`pretimeout_governor` = `panic`；`timeout` 应为 60。详见 KNOWN-ISSUES 4j。
 
 注意本 SoC 的 dw_wdt `options=0x8380`，`pretimeout` 只读且为 0，**不支持 pretimeout-panic**，所以不能用"狗超时前先 panic"的方案，只能靠加长超时给内核检测留时间。
 
@@ -155,7 +159,7 @@ inittab 用 `::wait:/sbin/openrc default`，会等 default 里所有服务 `star
 
 内核睡眠配置现状：`CONFIG_SUSPEND/CONFIG_PM_SLEEP/CONFIG_CPU_IDLE/CONFIG_PM_GENERIC_DOMAINS_SLEEP=y`，但 `CONFIG_PM_AUTOSLEEP` 未编译（内核不会主动整机 suspend）。因此"系统睡眠"嫌疑集中在 **runtime PM 设备挂起 + genpd 电源域门控**：这类路径能把某个设备的时钟/PLL 关掉，若误 gate 到 watchdog 的 PCLK 或总线时钟，就表现为本次的瞬间整体凝固。`nosleep` 启动项就是针对这条路径的二分验证。
 
-最新关键证据：崩溃前最后一条心跳 `ctxt/intr` 仍正常递增（+218/+236 每秒），下一秒瞬间全停、`wdt=7`（约 7s 后复位）——是**瞬间整体凝固**而非逐渐卡死。更关键的是有一轮**复位键无效、watchdog 计数也停了、串口完全静默**，说明卡死深到时钟/总线层（连 watchdog 的 PCLK 都没了），普通定时器/进程问题不会如此。三次崩溃点 1906.98 / 1910.55 / 1916.29s 误差 <10s，指向某个基于 uptime 的定时器到点。
+最新关键证据：崩溃前最后一条心跳 `ctxt/intr` 仍正常递增（+218/+236 每秒），下一秒瞬间全停、`wdt=7`（约 7s 后复位）——是**瞬间整体凝固**而非逐渐卡死。更关键的是有一轮**复位键无效、watchdog 计数也停了、串口完全静默**，说明卡死深到时钟/总线层（连 watchdog 的 PCLK 都没了），普通定时器/进程问题不会如此。四次崩溃点 1906.98 / 1910.55 / 1916.29 / 1915.96s 全部落在 1900~1917s 窄窗口，误差 <17s，指向某个基于 uptime 的确定性定时器到点。第 4 次（2026-12-13 03:31 捕获）还证实：设备跑的是 12/12 旧固件（前述所有诊断改动均未刷入），`bootstatus=0`（手动断电冷启动而非狗复位），且 pstore 只有 `console-ramoops-0`——因为 hardlockup 永远不触发（见 §硬件 watchdog）。现在 pretimeout watchdog 方案让冻结时先 panic 留完整现场，是下一步刷机后定位的关键。
 
 仍存活的嫌疑：**显示流水线熄屏/DPMS**（VOP2 在 blank/runtime-suspend 时关闭共用时钟或电源域，之后模块访问寄存器导致 AXI 总线锁死；HDMI/CVBS 还有独立 PLL DCLK_VP0/DCLK_CVBS/DCLK_4X_CVBS——上次只禁用 HDMI/TVE 但保留了 VOP2，故 `novop` 启动项进一步把 VOP 整个移除）、**SDIO runtime PM**（`ffbf0000.mmc` suspended 223s / active 3.5s，AIC8800 报 `loss_enable/loss_value` 固件错误）、**内核 timer / 驱动死锁**。注：6.12 内核 `blankinterval` 默认为 0（不像老内核默认 600s），VT 不会自动熄屏，且系统无 X11/Wayland，所以"3~10 分钟熄屏"若成立，更可能来自 DRM/fbdev 的 DPMS 或显示驱动自身的 runtime suspend，而非 VT 定时器。
 
