@@ -11,6 +11,9 @@ apply_patches "$SRC_DIR/u-boot" "$PATCH_UBOOT"
 
 DTS_DIR="$SRC_DIR/kernel/arch/arm64/boot/dts/rockchip"
 cp "$ROOT/board/rk3528-cd1000-linux.dts" "$DTS_DIR/rk3528-cd1000-linux.dts"
+# Diagnostic DTB: full display pipeline disabled (#includes the main DTS).
+# Compiled into the boot partition for the "novop" extlinux entry.
+cp "$ROOT/board/rk3528-cd1000-linux-novop.dts" "$DTS_DIR/rk3528-cd1000-linux-novop.dts"
 cp "$ROOT/configs/kernel-6.12.69.config" "$SRC_DIR/kernel/.config"
 
 # Rockchip boot logos. The stock SDK keeps these two BMPs at the kernel source

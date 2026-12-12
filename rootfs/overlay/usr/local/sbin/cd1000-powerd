@@ -1,0 +1,68 @@
+#!/bin/sh
+# Long-press POWER -> forced reboot.
+#
+# The board POWER key is a gpio-keys KEY_POWER input (gpio4 RK_PB2, active-low)
+# exposed as /dev/input/eventN. This stripped Alpine has no acpid/logind/powerd,
+# so nothing consumes that key -- pressing it does nothing on a healthy system.
+# This daemon watches the evdev stream directly with busybox tools (no extra apk)
+# and forces a reboot after the key is held for HOLD_SECS.
+#
+# Scope: this is a USER escape hatch for "kernel alive but userspace wedged".
+# It cannot help if the SoC is truly frozen (clocks/bus hung -- as in the 1916s
+# hangs where even the watchdog counter stopped): no userspace code can run then.
+# The hardware watchdog remains the last-resort reset path in that case.
+
+HOLD_SECS=4
+REBOOT=/sbin/reboot
+PRESSFILE=/run/cd1000-powerd.press
+
+log() { logger -t cd1000-powerd "$*" 2>/dev/null || true; }
+
+# Wait briefly for the input node to appear (gpio-keys probes at boot), then
+# pick the first readable event node. gpio-keys is typically the only input
+# device on this board; the EV_KEY/KEY_POWER filter below ignores everything
+# else, so choosing the wrong node is harmless (we simply see no power events).
+DEV=""
+i=0
+while [ "$i" -lt 20 ]; do
+    for ev in /dev/input/event*; do
+        [ -r "$ev" ] && { DEV=$ev; break 2; }
+    done
+    i=$((i + 1))
+    sleep 1
+done
+if [ -z "$DEV" ]; then
+    log "no /dev/input/event* found; power key unavailable"
+    exit 1
+fi
+log "watching $DEV for KEY_POWER hold >= ${HOLD_SECS}s -> reboot"
+
+# 64-bit struct input_event is 24 bytes:
+#   offset 0..15  timeval (8 x u16)
+#   offset 16     type  (u16)  EV_KEY = 1
+#   offset 18     code  (u16)  KEY_POWER = 116
+#   offset 20     value (s32)  1=press 0=release 2=autorepeat
+# `od -An -tu2 -v` yields 12 u16 per record: $9=type $10=code $11=value(lo).
+# We read records one at a time so a hold timer can be armed/cancelled cleanly.
+while :; do
+    rec=$(dd if="$DEV" bs=24 count=1 2>/dev/null | od -An -tu2 -v)
+    set -- $rec
+    [ $# -ge 11 ] || continue
+    type=$9; code=$10; val=$11
+    [ "$type" = "1" ] || continue      # EV_KEY
+    [ "$code" = "116" ] || continue    # KEY_POWER
+    case "$val" in
+        1) # key down: arm a one-shot timer; it reboots only if still held
+            stamp=$(date +%s)
+            echo "$stamp" > "$PRESSFILE"
+            ( sleep "$HOLD_SECS"
+              [ "$(cat "$PRESSFILE" 2>/dev/null)" = "$stamp" ] && {
+                  log "POWER held ${HOLD_SECS}s -> forced reboot"
+                  "$REBOOT" -f
+              } ) &
+            ;;
+        0|2) # key up / autorepeat-cancel: invalidate any pending hold
+            : > "$PRESSFILE"
+            ;;
+    esac
+done

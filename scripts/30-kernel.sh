@@ -24,6 +24,9 @@ make ARCH=arm64 CROSS_COMPILE="$CROSS_COMPILE" -j"$JOBS" Image dtbs modules
 cp "$K/arch/arm64/boot/Image" "$OUT_DIR/Image"
 cp "$K/arch/arm64/boot/dts/rockchip/rk3528-cd1000-linux.dtb" \
    "$OUT_DIR/rk3528-cd1000-linux.dtb"
+# Diagnostic DTB for the "novop" boot entry (display pipeline fully disabled).
+cp "$K/arch/arm64/boot/dts/rockchip/rk3528-cd1000-linux-novop.dtb" \
+   "$OUT_DIR/rk3528-cd1000-linux-novop.dtb"
 
 log "installing modules into vendor staging ($VENDOR_STAGE)"
 make ARCH=arm64 CROSS_COMPILE="$CROSS_COMPILE" modules_install \
@@ -31,4 +34,5 @@ make ARCH=arm64 CROSS_COMPILE="$CROSS_COMPILE" modules_install \
 [ -d "$VENDOR_STAGE/lib/modules/$KREL" ] || die "modules missing at $VENDOR_STAGE/lib/modules/$KREL"
 rm -f "$VENDOR_STAGE/lib/modules/$KREL/build" "$VENDOR_STAGE/lib/modules/$KREL/source"
 printf '%s\n' "$KREL" > "$OUT_DIR/kernel-release.txt"
-sha256sum "$OUT_DIR/Image" "$OUT_DIR/rk3528-cd1000-linux.dtb"
+sha256sum "$OUT_DIR/Image" "$OUT_DIR/rk3528-cd1000-linux.dtb" \
+         "$OUT_DIR/rk3528-cd1000-linux-novop.dtb"

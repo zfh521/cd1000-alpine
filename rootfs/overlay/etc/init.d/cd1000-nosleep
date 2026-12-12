@@ -1,0 +1,25 @@
+#!/sbin/openrc-run
+# Diagnostic service: keep every runtime-PM device active so "system sleep"
+# can be bisected out. No-op unless booted with cd1000.diag=nosleep.
+name="CD1000 nosleep (diagnostic)"
+description="Pin runtime PM devices active; disable CPU idle (diag boot only)"
+
+pidfile="/run/cd1000-nosleep.pid"
+
+depend() {
+    need localmount
+    after cd1000-watchdog
+}
+
+start() {
+    ebegin "Starting CD1000 nosleep (diag)"
+    start-stop-daemon --start --quiet --background --make-pidfile \
+        --pidfile "$pidfile" --exec /bin/sh -- /usr/local/sbin/cd1000-nosleep
+    eend $?
+}
+
+stop() {
+    ebegin "Stopping CD1000 nosleep"
+    start-stop-daemon --stop --quiet --pidfile "$pidfile" --exec /bin/sh
+    eend $?
+}

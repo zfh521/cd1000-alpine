@@ -1,0 +1,48 @@
+#!/bin/sh
+# Force all runtime-PM devices to stay active (diagnostic "system sleep" boot).
+#
+# Only runs when booted with cd1000.diag=nosleep (see boot/extlinux.conf).
+# CPU idle / console suspend are handled by the kernel cmdline (nohlt,
+# cpuidle.off=1, no_console_suspend=1). What the kernel cannot disable from the
+# cmdline is per-device runtime PM and genpd power-domain gating: a suspended
+# device (e.g. the SDIO/Wi-Fi mmc host) can gate clocks/PLLs and, on this RK3528,
+# appears to wedge the whole SoC including the watchdog PCLK.
+#
+# Writing "on" to every /sys/**/power/control forbids runtime autosuspend for
+# that device (and therefore keeps its genpd power domain up). Rescan often:
+# SDIO/Wi-Fi and other module-backed devices appear only after their drivers
+# load, well after this service starts.
+
+LOG_TAG=cd1000-nosleep
+RESCAN_SECS=20
+
+log() { logger -t "$LOG_TAG" "$*" 2>/dev/null || true; }
+
+# Refuse to touch anything unless explicitly asked for by the boot entry.
+case " $(cat /proc/cmdline 2>/dev/null) " in
+    *" cd1000.diag=nosleep "*) ;;
+    *) log "not in nosleep diag mode; no-op"; exit 0 ;;
+esac
+
+pin_active() {
+    # busybox ash has no globstar; find is the portable way to walk sysfs.
+    find /sys/devices /sys/bus -name control 2>/dev/null | while read -r ctl; do
+        case "$ctl" in
+            */power/control)
+                [ "$(cat "$ctl" 2>/dev/null)" = "on" ] || \
+                    echo on > "$ctl" 2>/dev/null
+                ;;
+        esac
+    done
+}
+
+# Disable system-wide autosleep if the kernel exposes it (usually not built).
+[ -e /sys/power/autosleep ] && echo -n disabled > /sys/power/autosleep 2>/dev/null
+
+pin_active
+log "runtime PM pinned active (power/control=on); autosleep disabled; rescan every ${RESCAN_SECS}s"
+
+while :; do
+    sleep "$RESCAN_SECS"
+    pin_active
+done

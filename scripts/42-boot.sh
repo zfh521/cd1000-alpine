@@ -55,7 +55,8 @@ maybe_sudo chmod 0755 "$IRD/init" "$IRD/bin/busybox" "$IRD/sbin/mke2fs"
 ( cd "$IRD" && find . -print0 | cpio --null -o -H newc | gzip -9 > "$OUT_DIR/initramfs" )
 
 log "creating boot partition image ($BOOT_SIZE)"
-cp "$OUT_DIR/Image" "$OUT_DIR/rk3528-cd1000-linux.dtb" "$OUT_DIR/initramfs" "$BOOT/"
+cp "$OUT_DIR/Image" "$OUT_DIR/rk3528-cd1000-linux.dtb" \
+   "$OUT_DIR/rk3528-cd1000-linux-novop.dtb" "$OUT_DIR/initramfs" "$BOOT/"
 cp "$ROOT/boot/extlinux.conf" "$BOOT/extlinux/extlinux.conf"
 
 # U-Boot splash via boot.scr: wrap boot/boot.cmd as a legacy script image with

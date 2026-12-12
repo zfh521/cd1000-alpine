@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * Diagnostic DTB: full display pipeline removed.
+ *
+ * The main DTS already disables HDMI/TVE output but keeps VOP2 + fbdev
+ * emulation alive for the framebuffer console. If the periodic whole-SoC hang
+ * is caused by VOP2 / its MMU gating a shared clock or power domain on a
+ * display blank / runtime-suspend transition, disabling only HDMI/TVE is NOT
+ * enough -- VOP2 still owns DCLK_VP0 and the display power domain.
+ *
+ * This variant includes the entire main board DTS and then disables the
+ * remaining display blocks. Boot it via the "novop" extlinux entry. If the
+ * freeze disappears here but not in the normal entry, the display pipeline
+ * (VOP2 clock/power gating) is the culprit. Console is serial-only in this
+ * mode (tty0/fbdev is gone), which is fine -- diagnosis uses the UART.
+ */
+
+#include "rk3528-cd1000-linux.dts"
+
+&display_subsystem {
+	status = "disabled";
+};
+
+&vop {
+	status = "disabled";
+};
+
+&vop_mmu {
+	status = "disabled";
+};

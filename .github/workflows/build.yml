@@ -50,7 +50,7 @@ jobs:
           # lib/modules, which is part of the kernel cache. Bind their sources,
           # firmware and build script into KE_HASH so any change forces a
           # kernel/artifact rebuild instead of reusing stale cached ko files.
-          KE="$(sha256sum sources/manifest.env board/rk3528-cd1000-linux.dts configs/kernel-6.12.69.config scripts/30-kernel.sh scripts/35-aic8800.sh patches/kernel/*.patch drivers/aic8800/aic8800-sdio.tar.gz drivers/aic8800/firmware/* | sha256sum | cut -c1-16)"
+          KE="$(sha256sum sources/manifest.env board/rk3528-cd1000-linux.dts board/rk3528-cd1000-linux-novop.dts configs/kernel-6.12.69.config scripts/30-kernel.sh scripts/35-aic8800.sh scripts/10-patches.sh patches/kernel/*.patch drivers/aic8800/aic8800-sdio.tar.gz drivers/aic8800/firmware/* | sha256sum | cut -c1-16)"
           echo "UB_HASH=$UB" >> "$GITHUB_ENV"
           echo "KE_HASH=$KE" >> "$GITHUB_ENV"
           echo "UB_HASH=$UB  KE_HASH=$KE"
@@ -138,6 +138,7 @@ jobs:
           path: |
             out/Image
             out/rk3528-cd1000-linux.dtb
+            out/rk3528-cd1000-linux-novop.dtb
             out/kernel-release.txt
             out/work/vendor/lib/modules
             out/work/vendor/lib/firmware/aic8800_sdio
@@ -164,6 +165,7 @@ jobs:
           path: |
             out/Image
             out/rk3528-cd1000-linux.dtb
+            out/rk3528-cd1000-linux-novop.dtb
             out/kernel-release.txt
             out/work/vendor/lib/modules
             out/work/vendor/lib/firmware/aic8800_sdio
@@ -174,8 +176,8 @@ jobs:
           cd out
           tar --sparse -I 'zstd -T0 -10' -cf cd1000-alpine.tar.zst \
             package PACK.md flash.txt SHA256SUMS \
-            Image initramfs rk3528-cd1000-linux.dtb kernel-release.txt \
-            MiniLoaderAll.bin uboot.img
+            Image initramfs rk3528-cd1000-linux.dtb rk3528-cd1000-linux-novop.dtb \
+            kernel-release.txt MiniLoaderAll.bin uboot.img
           ls -lh cd1000-alpine.tar.zst
 
       - name: Upload flashable image

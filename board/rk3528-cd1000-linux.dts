@@ -275,12 +275,14 @@
 
 /*
  * display-subsystem needs a "route" node: dw-hdmi's
- * get_force_logo_property() looks it up unconditionally.
+ * get_force_logo_property() looks it up unconditionally. Keep the node but
+ * mark both routes disabled -- HDMI/CVBS are intentionally off on CD1000
+ * (see the disable block at the end of this file) for hang bisection.
  */
 &display_subsystem {
 	route {
 		route_hdmi: route-hdmi {
-			status = "okay";
+			status = "disabled";
 			logo,uboot = "logo.bmp";
 			logo,kernel = "logo_kernel.bmp";
 			logo,mode = "center";
@@ -289,7 +291,7 @@
 		};
 
 		route_tve: route-tve {
-			status = "okay";
+			status = "disabled";
 			logo,uboot = "logo.bmp";
 			logo,kernel = "logo_kernel.bmp";
 			logo,mode = "center";
@@ -442,3 +444,37 @@
 &sdhci {
 	fixed-emmc-driver-type = <4>;
 };
+
+/*
+ * Hang bisection: disable HDMI and CVBS/TVE display output.
+ *
+ * The EVB dtsi we include enables hdmi + hdmiphy + tve (and their VOP
+ * routes).  On CD1000 neither HDMI nor the CVBS connector is used, yet these
+ * blocks own independent display PLLs / clock gates (DCLK_VP0, DCLK_CVBS,
+ * DCLK_4X_CVBS).  A display-PLL lock-up is a plausible source of the
+ * periodic whole-SoC hangs, so take the entire display output path out of
+ * the equation for the next diagnostic build.  VOP itself stays enabled
+ * (framebuffer console / fbdev emulation); only the external encoders and
+ * their routes are disabled.  dw-hdmi's get_force_logo_property() still
+ * finds the route node -- we keep the node and only mark it disabled.
+ */
+&hdmi {
+	status = "disabled";
+};
+
+&hdmiphy {
+	status = "disabled";
+};
+
+&hdmi_in_vp0 {
+	status = "disabled";
+};
+
+&tve {
+	status = "disabled";
+};
+
+&tve_in_vp1 {
+	status = "disabled";
+};
+

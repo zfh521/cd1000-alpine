@@ -33,5 +33,17 @@ while :; do
     wlan=$(grep -c 'wlan0:' /proc/net/dev 2>/dev/null)
     wdt=$(cat /sys/class/watchdog/watchdog0/timeleft 2>/dev/null)
     log "up=${up} cpu=${cpu} gov=${gov} gpu=${gpu}/${ggov} temp=${temp} wlan0=${wlan} wdt=${wdt}"
+
+    # Sleep / low-power state. If the freeze is caused by a CPU idle state or a
+    # runtime-PM device gating its clock/PLL, the last line before the hang
+    # will show which idle driver was active and whether the SDIO host was
+    # suspended. runtime_suspended_time is cumulative, so a big jump between
+    # two heartbeats pinpoints the transition.
+    idle=$(cat /sys/devices/system/cpu/cpuidle/current_driver 2>/dev/null)
+    rpm=$(cat /sys/bus/platform/devices/ffbf0000.mmc/power/runtime_status 2>/dev/null)
+    rsusp=$(cat /sys/bus/platform/devices/ffbf0000.mmc/power/runtime_suspended_time 2>/dev/null)
+    i0=$(cat /sys/devices/system/cpu/cpu0/cpuidle/state1/time 2>/dev/null)
+    i1=$(cat /sys/devices/system/cpu/cpu0/cpuidle/state2/time 2>/dev/null)
+    log "pm idle=${idle:-none} sdio_rpm=${rpm:-na} sdio_susp_us=${rsusp:-na} idle_s1=${i0:-na} idle_s2=${i1:-na}"
     sleep "$INTERVAL"
 done

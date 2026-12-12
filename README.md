@@ -109,11 +109,17 @@ CI 不依赖设备、不依赖任何私有镜像或私有打包服务；全部�
 
 ## 硬件 watchdog
 
-DTS 里 `&wdt { status = "okay"; }` 启用了 DesignWare watchdog（`watchdog@ffac0000`），内核配置 `CONFIG_WATCHDOG/CORE/DW_WATCHDOG/HANDLE_BOOT_ENABLED=y`。**用户态喂狗**由 vendor 层的 OpenRC 服务 `cd1000-watchdog`（`default` runlevel）承担：启动后开 `/dev/watchdog`（回退 `/dev/watchdog0`），用 busybox `watchdog -F -T 60 -t 10` 每 10 秒喂一次、**硬件超时 60 秒**；用户态卡死则心跳停止，硬件复位整机。
+DTS 里 `&wdt { status = "okay"; }` 启用了 DesignWare watchdog（`watchdog@ffac0000`），内核配置 `CONFIG_WATCHDOG/CORE/DW_WATCHDOG/HANDLE_BOOT_ENABLED/NOWAYOUT=y`。`NOWAYOUT` 表示一旦打开 `/dev/watchdog` 就无法靠 close 停狗，只有硬件复位能停——防止喂狗进程意外退出时把狗一起关掉。**用户态喂狗**由 vendor 层的 OpenRC 服务 `cd1000-watchdog`（`default` runlevel）承担：启动后开 `/dev/watchdog`（回退 `/dev/watchdog0`），用 busybox `watchdog -F -T 60 -t 10` 每 10 秒喂一次、**硬件超时 60 秒**；用户态卡死则心跳停止，硬件复位整机。
 
 超时从 10s 放宽到 60s 是为了让内核先把 panic 写进 pstore：`watchdog_thresh=10` 下 hardlockup 检测约需 20s，panic 写 `kmsg_dump()`，再 `panic=10` 重启——如果硬件狗 10s 就复位，会抢在 panic 之前，导致永远只有 `console-ramoops-0` 而没有 `dmesg-ramoops-*`。`CONFIG_WATCHDOG_HANDLE_BOOT_ENABLED=y` 负责在内核接管到服务启动之间兜住 bootloader 遗留的狗。服务脚本在 `rootfs/overlay/etc/init.d/`，随 overlay 一起进 vendor.img，p3 保持原样。真机验证：`rc-service cd1000-watchdog status`、`cat /sys/class/watchdog/watchdog0/state` 应为 `active`；`timeout` 应为 60。
 
 注意本 SoC 的 dw_wdt `options=0x8380`，`pretimeout` 只读且为 0，**不支持 pretimeout-panic**，所以不能用"狗超时前先 panic"的方案，只能靠加长超时给内核检测留时间。
+
+## 电源键长按强制重启
+
+DTS 里 `gpio-keys` 的 POWER 键（`gpio4 RK_PB2`，active-low，`KEY_POWER`）原本没有任何消费者——精简 Alpine 没有 acpid/logind/powerd，所以按键本来是无效的（安卓下能用是 framework 层在监听 `KEY_POWER`）。vendor 层新增 `cd1000-powerd`（`default` runlevel）用 busybox 工具直接读 `/dev/input/event*`（`CONFIG_INPUT_EVDEV=y` + `CONFIG_KEYBOARD_GPIO=y` 已编译进内核，**不需加包**），检测 `EV_KEY/KEY_POWER` 长按 ≥4 秒后执行 `/sbin/reboot -f`。
+
+这是"内核还活着、用户态卡死"时的手动逃生通道；若整机真凝固（时钟/总线挂死，如 1916s 那几轮连 watchdog 计数都停了），任何用户态守护都跑不起来，此时只能靠硬件 watchdog 复位。真机验证：按住 POWER 键 4 秒应重启，`rc-service cd1000-powerd status` = started。
 
 ## 启动速度：无线/蓝牙延迟就绪
 
@@ -136,11 +142,23 @@ inittab 用 `::wait:/sbin/openrc default`，会等 default 里所有服务 `star
 
 1. **hardlockup → panic**：内核开 `CONFIG_HARDLOCKUP_DETECTOR=y` + `HARDLOCKUP_DETECTOR_PREFER_BUDDY=y` + `BOOTPARAM_HARDLOCKUP_PANIC=y`。本 SoC 打印 `NMI not fully supported`，perf/NMI 模式不可用；buddy 模式靠相邻 CPU 的 hrtimer 计数器互查，不需要 NMI（已确认 4 个 CPU 都 online）。命令行加 `hardlockup_panic=1`，配合 `panic=10` 重启。
 2. **手动验证链路**：命令行加 `sysrq_always_enabled=1`（原来 `MAGIC_SYSRQ_DEFAULT_ENABLE=0` 导致 `kernel.sysrq=0`）。冻结可复现时 `echo c > /proc/sysrq-trigger`，重启后应出现带调用栈的 `dmesg-ramoops-0`，用以确认 pstore 链路本身是通的。
-3. **黑匣子心跳**：`cd1000-blackbox`（`default` runlevel）每 10s 把 `uptime / CPU 频点+gov / GPU devfreq / 温度 / wlan0 / watchdog timeleft` 写进 `/dev/kmsg`。`console-ramoops-0` 镜像 printk，所以即使硬件复位也能看到**冻结前最后一行状态**，并带 `diag=` 启动项标记。
+3. **黑匣子心跳**：`cd1000-blackbox`（`default` runlevel）每 10s 把 `uptime / CPU 频点+gov / GPU devfreq / 温度 / wlan0 / watchdog timeleft` 写进 `/dev/kmsg`，并追加一行睡眠状态 `pm idle=... sdio_rpm=... sdio_susp_us=... idle_s1/s2=...`（CPU idle driver、SDIO 主机 runtime PM 状态与累计 suspend 时间、cpuidle state1/2 驻留）。`console-ramoops-0` 镜像 printk，所以即使硬件复位也能看到**冻结前最后一行状态**，并带 `diag=` 启动项标记。`sdio_susp_us` 是累计值，两次心跳间若突然大跳就定位到进入 suspend 的时刻。
 
-`extlinux.conf` 另加诊断启动项 `nodvfs`（命令行 `cpufreq.off=1 cd1000.diag=nodvfs`）：开机在 `boot:` 提示时输入 `nodvfs` 可完全关闭 CPU DVFS。若该模式下冻结消失，基本锁定 OPP/DVFS 问题。
+`extlinux.conf` 另加两个诊断启动项，开机在 `boot:` 提示时输入名字即可：
 
-已排除的假设（真机证据，2026-12-13）：**CPUIdle 深度休眠**（`current_driver=none`）、**温控 trip 触发**（thermal_zone0 无任何 trip_point，cooling_device cur=0/8）、**cron 定时服务**（`/etc/periodic/*` 全空）。仍存活的嫌疑：DVFS/DDR（实测 CPU 10s 内 1.608→2.016GHz 跳变）、SDIO runtime PM（`ffbf0000.mmc` 累计 suspended 223s / active 3.5s，WiFi 省电 on）、DHCP 租约更新（57s 节拍可疑）。
+- `nodvfs`（`cpufreq.off=1 cd1000.diag=nodvfs`）：完全关闭 CPU DVFS。若冻结消失，锁定 OPP/DVFS。
+- `nosleep`（`nohlt cpuidle.off=1 no_console_suspend=1 consoleblank=0 cd1000.diag=nosleep`）：彻底关闭睡眠/低功耗路径——内核命令行禁止 CPU idle、console suspend 与 VT/fbdev 自动熄屏，`cd1000-nosleep` 服务（`default` runlevel，仅在该 diag 模式下生效）每 20s 把所有 `/sys/**/power/control` 写 `on`、禁用 autosleep，强制 runtime PM 设备与 genpd 电源域保持 active。若该模式下冻结消失，锁定**系统睡眠/电源域门控**方向（SDIO 主机休眠导致时钟/PLL 被 gate 是首要嫌疑）。正常启动项下该服务是 no-op，不影响系统。
+- `novop`（专用 DTB `rk3528-cd1000-linux-novop.dtb` + `consoleblank=0 cd1000.diag=novop`，串口专用 console）：从设备树层面把整个显示流水线拿掉——`&vop`/`&vop_mmu`/`&display_subsystem` 全 disabled（HDMI/TVE 继承主 DTS 已 disabled）。针对"3~10 分钟熄屏/DPMS"假设：若 VOP2 在 blank/runtime-suspend 时 gate 掉共用时钟或电源域、随后模块访问寄存器导致 AXI 总线锁死，那么只有把 VOP 整个移除才能排除。判定：若 `novop` 下冻结消失而普通/`nosleep` 项仍冻结 → 锁定显示时钟域；若 `novop` 仍冻结 → 显示流水线彻底排除，转内核 timer/驱动死锁。该 DTB 由 `10-patches.sh` 安装、`make dtbs` 编译、`42-boot.sh` 打进 boot 分区，与主 DTB 并存（不占用额外分区）。
+
+已排除的假设（真机证据，2026-12-13）：**CPUIdle 深度休眠驱动**（`current_driver=none`——但仅排除 cpuidle driver，未排除 runtime PM 设备挂起）、**温控 trip 触发**（thermal_zone0 无任何 trip_point，cooling_device cur=0/8）、**cron 定时服务**（`/etc/periodic/*` 全空）、**CPU DVFS**（运行时锁频 `userspace@1608000` 全程恒定，仍精确死在 ~1907s）、**DHCP**（eth0 改静态 IP、停掉全部 udhcpc 后仍死在 ~1916s）。
+
+内核睡眠配置现状：`CONFIG_SUSPEND/CONFIG_PM_SLEEP/CONFIG_CPU_IDLE/CONFIG_PM_GENERIC_DOMAINS_SLEEP=y`，但 `CONFIG_PM_AUTOSLEEP` 未编译（内核不会主动整机 suspend）。因此"系统睡眠"嫌疑集中在 **runtime PM 设备挂起 + genpd 电源域门控**：这类路径能把某个设备的时钟/PLL 关掉，若误 gate 到 watchdog 的 PCLK 或总线时钟，就表现为本次的瞬间整体凝固。`nosleep` 启动项就是针对这条路径的二分验证。
+
+最新关键证据：崩溃前最后一条心跳 `ctxt/intr` 仍正常递增（+218/+236 每秒），下一秒瞬间全停、`wdt=7`（约 7s 后复位）——是**瞬间整体凝固**而非逐渐卡死。更关键的是有一轮**复位键无效、watchdog 计数也停了、串口完全静默**，说明卡死深到时钟/总线层（连 watchdog 的 PCLK 都没了），普通定时器/进程问题不会如此。三次崩溃点 1906.98 / 1910.55 / 1916.29s 误差 <10s，指向某个基于 uptime 的定时器到点。
+
+仍存活的嫌疑：**显示流水线熄屏/DPMS**（VOP2 在 blank/runtime-suspend 时关闭共用时钟或电源域，之后模块访问寄存器导致 AXI 总线锁死；HDMI/CVBS 还有独立 PLL DCLK_VP0/DCLK_CVBS/DCLK_4X_CVBS——上次只禁用 HDMI/TVE 但保留了 VOP2，故 `novop` 启动项进一步把 VOP 整个移除）、**SDIO runtime PM**（`ffbf0000.mmc` suspended 223s / active 3.5s，AIC8800 报 `loss_enable/loss_value` 固件错误）、**内核 timer / 驱动死锁**。注：6.12 内核 `blankinterval` 默认为 0（不像老内核默认 600s），VT 不会自动熄屏，且系统无 X11/Wayland，所以"3~10 分钟熄屏"若成立，更可能来自 DRM/fbdev 的 DPMS 或显示驱动自身的 runtime suspend，而非 VT 定时器。
+
+**本轮二分改动**：DTS 末尾禁用 `&hdmi`/`&hdmiphy`/`&hdmi_in_vp0`/`&tve`/`&tve_in_vp1`，并把 `route_hdmi`/`route_tve` 标记 disabled（节点保留，dw-hdmi 的 `get_force_logo_property()` 仍能找到），VOP 保持 okay（framebuffer 控制台不受影响）。下次刷机若冻结消失，即锁定显示 PLL 方向。已用 dtc 编译验证 DTB 中上述节点均为 `disabled`。
 
 ## 刷机
 

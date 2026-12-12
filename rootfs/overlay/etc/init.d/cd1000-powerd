@@ -1,0 +1,42 @@
+#!/sbin/openrc-run
+# Long-press POWER -> forced reboot escape hatch. Vendor layer, like the other
+# cd1000 services; p3 stays stock Alpine. Uses only busybox tools already in
+# the base image, so no extra apk is required.
+
+name="CD1000 power-key reboot daemon"
+description="Force reboot on >=4s POWER key hold"
+
+pidfile="/run/cd1000-powerd.pid"
+daemon=/usr/local/sbin/cd1000-powerd
+
+depend() {
+    need localmount
+    after cd1000-watchdog
+}
+
+start() {
+    ebegin "Starting power-key long-press reboot daemon"
+    start-stop-daemon --start --quiet --background --make-pidfile \
+        --pidfile "$pidfile" --exec /bin/sh -- "$daemon"
+    eend $?
+}
+
+stop() {
+    ebegin "Stopping power-key daemon"
+    start-stop-daemon --stop --quiet --pidfile "$pidfile" --exec /bin/sh
+    eend $?
+}
+
+status() {
+    # BusyBox start-stop-daemon has no --status; check the recorded PID.
+    if [ -f "$pidfile" ]; then
+        local pid
+        pid=$(cat "$pidfile" 2>/dev/null)
+        if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+            einfo "status: started ($pid)"
+            return 0
+        fi
+    fi
+    einfo "status: stopped"
+    return 3
+}
