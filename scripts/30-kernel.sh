@@ -27,6 +27,9 @@ cp "$K/arch/arm64/boot/dts/rockchip/rk3528-cd1000-linux.dtb" \
 # Diagnostic DTB for the "novop" boot entry (display pipeline fully disabled).
 cp "$K/arch/arm64/boot/dts/rockchip/rk3528-cd1000-linux-novop.dtb" \
    "$OUT_DIR/rk3528-cd1000-linux-novop.dtb"
+# Diagnostic DTB for the "noevb" boot entry (only depends on rk3528.dtsi).
+cp "$K/arch/arm64/boot/dts/rockchip/rk3528-cd1000-linux-noevb.dtb" \
+   "$OUT_DIR/rk3528-cd1000-linux-noevb.dtb"
 
 log "installing modules into vendor staging ($VENDOR_STAGE)"
 make ARCH=arm64 CROSS_COMPILE="$CROSS_COMPILE" modules_install \
@@ -35,4 +38,5 @@ make ARCH=arm64 CROSS_COMPILE="$CROSS_COMPILE" modules_install \
 rm -f "$VENDOR_STAGE/lib/modules/$KREL/build" "$VENDOR_STAGE/lib/modules/$KREL/source"
 printf '%s\n' "$KREL" > "$OUT_DIR/kernel-release.txt"
 sha256sum "$OUT_DIR/Image" "$OUT_DIR/rk3528-cd1000-linux.dtb" \
-         "$OUT_DIR/rk3528-cd1000-linux-novop.dtb"
+         "$OUT_DIR/rk3528-cd1000-linux-novop.dtb" \
+         "$OUT_DIR/rk3528-cd1000-linux-noevb.dtb"

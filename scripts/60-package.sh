@@ -158,7 +158,8 @@ EOF
 log "checksums"
 ( cd "$OUT_DIR" && sha256sum \
     package/package-file package/Image/* \
-    Image initramfs initramfs-shell rk3528-cd1000-linux.dtb rk3528-cd1000-linux-novop.dtb kernel-release.txt \
+    Image initramfs initramfs-shell rk3528-cd1000-linux.dtb \
+    rk3528-cd1000-linux-novop.dtb rk3528-cd1000-linux-noevb.dtb kernel-release.txt \
     MiniLoaderAll.bin uboot.img boot.img rootfs.img vendor.img \
     > SHA256SUMS )
 

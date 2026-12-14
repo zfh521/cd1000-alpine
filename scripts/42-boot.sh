@@ -81,7 +81,8 @@ maybe_sudo chmod 0755 "$ISD/init" "$ISD/bin/busybox"
 
 log "creating boot partition image ($BOOT_SIZE)"
 cp "$OUT_DIR/Image" "$OUT_DIR/rk3528-cd1000-linux.dtb" \
-   "$OUT_DIR/rk3528-cd1000-linux-novop.dtb" "$OUT_DIR/initramfs" \
+   "$OUT_DIR/rk3528-cd1000-linux-novop.dtb" \
+   "$OUT_DIR/rk3528-cd1000-linux-noevb.dtb" "$OUT_DIR/initramfs" \
    "$OUT_DIR/initramfs-shell" "$BOOT/"
 cp "$ROOT/boot/extlinux.conf" "$BOOT/extlinux/extlinux.conf"
 

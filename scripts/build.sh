@@ -29,6 +29,7 @@ kernel_cache_complete() {
     [ -f "$OUT_DIR/Image" ] || return 1
     [ -f "$OUT_DIR/rk3528-cd1000-linux.dtb" ] || return 1
     [ -f "$OUT_DIR/rk3528-cd1000-linux-novop.dtb" ] || return 1
+    [ -f "$OUT_DIR/rk3528-cd1000-linux-noevb.dtb" ] || return 1
     [ -f "$OUT_DIR/kernel-release.txt" ] || return 1
     local krel
     krel="$(cat "$OUT_DIR/kernel-release.txt")"

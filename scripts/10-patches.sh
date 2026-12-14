@@ -14,6 +14,10 @@ cp "$ROOT/board/rk3528-cd1000-linux.dts" "$DTS_DIR/rk3528-cd1000-linux.dts"
 # Diagnostic DTB: full display pipeline disabled (#includes the main DTS).
 # Compiled into the boot partition for the "novop" extlinux entry.
 cp "$ROOT/board/rk3528-cd1000-linux-novop.dts" "$DTS_DIR/rk3528-cd1000-linux-novop.dts"
+# Diagnostic DTB: EVB-free, only #includes rk3528.dtsi. Isolates anything
+# inherited from the EVB dtsi chain (suspend config, adc-keys, dummy sound
+# cards, ...). Compiled into the boot partition for the "noevb" extlinux entry.
+cp "$ROOT/board/rk3528-cd1000-linux-noevb.dts" "$DTS_DIR/rk3528-cd1000-linux-noevb.dts"
 cp "$ROOT/configs/kernel-6.12.69.config" "$SRC_DIR/kernel/.config"
 
 # Rockchip boot logos. The stock SDK keeps these two BMPs at the kernel source
