@@ -1,6 +1,6 @@
 # Resolve a set of top-level Alpine package names into the complete set of
 # .apk filenames (plus which repository each lives in), using a concatenated
-# APKINDEX from the v3.25 main + community repositories.
+# APKINDEX from the pinned ALPINE_BRANCH main + community repositories.
 #
 # Input is produced by 06-fetch-apks.sh: each APKINDEX record is emitted with
 # an extra "R:main" / "R:community" line, then all records are concatenated

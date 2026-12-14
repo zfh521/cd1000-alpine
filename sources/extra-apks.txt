@@ -1,4 +1,4 @@
-# Extra packages fetched from the Alpine v3.25 repositories at build time and
+# Extra packages fetched from the Alpine v3.21 repositories at build time and
 # added to the offline apk cache in /var/cache/apk. These are the top-level
 # Bluetooth stack packages; 06-fetch-apks.sh resolves their full dependency
 # closure from APKINDEX and downloads every required .apk, so the first-boot

@@ -4,7 +4,7 @@
 # The base set comes from the small apks/ directory of the official
 # alpine-uboot image (95 apks, ~14 MiB), verified against a pinned SHA256.
 # Extra packages (the Bluetooth stack and its full dependency closure) are
-# resolved from the v3.25 APKINDEX and downloaded on top, so the first-boot
+# resolved from the pinned ALPINE_BRANCH APKINDEX and downloaded on top, so the first-boot
 # `apk add` can install everything fully offline.
 #
 # Idempotent: if the cache restored from GitHub Actions already contains
@@ -90,7 +90,7 @@ log "local apk cache ready ($(ls -1 "$APK_DIR"/*.apk | wc -l | tr -d ' ') apks)"
 
 # --- Extra packages: Bluetooth stack ---------------------------------------
 # Resolve the full dependency closure of sources/extra-apks.txt against the
-# live v3.25 APKINDEX, then download each .apk. Resolving from the index (as
+# live ALPINE_BRANCH APKINDEX, then download each .apk. Resolving from the index (as
 # opposed to a hard-coded version list) keeps the build working as the stable
 # branch rolls forward: we always take whatever version the index advertises.
 # The resolved file list is saved as a manifest so a cache hit can be verified
