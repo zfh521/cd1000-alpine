@@ -68,7 +68,7 @@ log "staging OpenRC bootstrap apks (stock minirootfs has no /sbin/openrc)"
 # plain tar extraction is equivalent to `apk add openrc`. Strip apk metadata.
 maybe_sudo rm -rf "$ORCROOT"
 maybe_sudo mkdir -p "$ORCROOT"
-for pat in 'openrc-[0-9]*.apk' 'openrc-user-[0-9]*.apk' 'libcap2-[0-9]*.apk'; do
+for pat in 'openrc-[0-9]*.apk' 'libcap2-[0-9]*.apk'; do
     found=0
     for a in "$APK_DIR"/$pat; do
         [ -f "$a" ] || continue
@@ -78,6 +78,15 @@ for pat in 'openrc-[0-9]*.apk' 'openrc-user-[0-9]*.apk' 'libcap2-[0-9]*.apk'; do
             --exclude='.post-*' --exclude='.pre-*' --exclude='.trigger*'
     done
     [ "$found" -eq 1 ] || die "missing apk for pattern $pat in $APK_DIR"
+done
+# openrc-user exists in Alpine 3.25 but was folded into the openrc main
+# package in 3.21 (which already carries /sbin/openrc, /etc/init.d, rc.conf).
+# Extract it only when present so both branches build without a hard requirement.
+for a in "$APK_DIR"/openrc-user-[0-9]*.apk; do
+    [ -f "$a" ] || continue
+    maybe_sudo tar -xzf "$a" -C "$ORCROOT" \
+        --exclude='.PKGINFO' --exclude='.SIGN.*' \
+        --exclude='.post-*' --exclude='.pre-*' --exclude='.trigger*'
 done
 [ -f "$ORCROOT/sbin/openrc" ] || die "OpenRC apk extraction failed: sbin/openrc missing"
 [ -f "$ORCROOT/etc/rc.conf" ] || die "OpenRC apk extraction failed: etc/rc.conf missing"

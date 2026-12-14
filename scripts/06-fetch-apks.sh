@@ -30,8 +30,10 @@ REQUIRED_APKS=(
     'e2fsprogs-libs-*.apk' 'libcom_err-*.apk' 'libblkid-*.apk'
     'libuuid-*.apk' 'libeconf-*.apk'
     # OpenRC bootstrap: 45-vendor.sh extracts these into the vendor layer
-    # (the stock minirootfs has no /sbin/openrc).
-    'openrc-[0-9]*.apk' 'openrc-user-[0-9]*.apk' 'libcap2-[0-9]*.apk'
+    # (the stock minirootfs has no /sbin/openrc). openrc-user is optional:
+    # it does not exist in Alpine 3.21 (folded into the openrc main package)
+    # but is present in 3.25; 45-vendor.sh extracts it only when available.
+    'openrc-[0-9]*.apk' 'libcap2-[0-9]*.apk'
 )
 cache_ok=1
 for pat in "${REQUIRED_APKS[@]}"; do
