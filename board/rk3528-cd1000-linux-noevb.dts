@@ -456,8 +456,12 @@
  * get_force_logo_property() looks it up unconditionally. Keep the node but
  * mark both routes disabled -- HDMI/CVBS are intentionally off on CD1000.
  */
+/* CD1000 has no display output. Keeping the DRM master enabled with both
+ * routes disabled leaves VOP2 stuck in deferred probe (its component never
+ * binds). Disable the whole display pipeline so vop/disp do not probe at all;
+ * the serial console (ttyS0) is the console for this diagnostic DTB. */
 &display_subsystem {
-	status = "okay";
+	status = "disabled";
 
 	route {
 		route_hdmi: route-hdmi {
@@ -487,10 +491,20 @@
 
 /* CPU / DDR / GPU DVFS supplies (were implicit via the EVB base). */
 &cpu0 { cpu-supply = <&vdd_cpu>; };
-&dmc { center-supply = <&vdd_logic>; status = "okay"; };
+/* Enable DDR devfreq. The dfi driver (backported with rk3528 support) provides
+ * the devfreq-event that dmc waits on; "rockchip,pmu" must point at the GRF
+ * syscon, whose +0x70000 window is the PMUGRF holding RK3528 DRAM geometry. */
+&dmc {
+	center-supply = <&vdd_logic>;
+	auto-freq-en = <1>;
+	status = "okay";
+};
 &gpu { mali-supply = <&vdd_gpu>; status = "okay"; };
 &gpu_bus { bus-supply = <&vdd_logic>; status = "okay"; };
-&dfi { status = "okay"; };
+&dfi {
+	rockchip,pmu = <&grf>;
+	status = "okay";
+};
 
 /* Core system peripherals. rng stays at SoC-default (disabled), matching the
  * original DTB -- it is not enabled by the board or EVB chain. */
@@ -601,13 +615,14 @@
 &pwm1 { status = "okay"; };
 &pwm2 { status = "okay"; };
 
-/* Display pipeline: VOP stays on for the framebuffer console; the external
- * encoders are disabled in section [F]. */
-&vop { status = "okay"; };
-&vop_mmu { status = "okay"; };
-&vdpp { status = "okay"; };
-&vdpu { status = "okay"; };
-&vdpu_mmu { status = "okay"; };
+/* Display pipeline fully off — no HDMI/CVBS output on CD1000. VOP2 with no
+ * encoder component would stay in deferred probe forever; disabling it here
+ * (together with display_subsystem above) removes that deferred device. */
+&vop { status = "disabled"; };
+&vop_mmu { status = "disabled"; };
+&vdpp { status = "disabled"; };
+&vdpu { status = "disabled"; };
+&vdpu_mmu { status = "disabled"; };
 
 /* Multimedia (inherited from the EVB base; harmless, kept for parity). */
 &iep { status = "okay"; };

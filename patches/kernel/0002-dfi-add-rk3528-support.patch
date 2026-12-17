@@ -1,0 +1,62 @@
+--- a/drivers/devfreq/event/rockchip-dfi.c
++++ b/drivers/devfreq/event/rockchip-dfi.c
+@@ -964,7 +964,51 @@
+ 
+ 	return rockchip_dfi_init_clocks(dfi);
+ };
++
++/*
++ * RK3528 keeps its DRAM geometry in the PMUGRF window at 0xff370000,
++ * which is GRF base (0xff300000) + 0x70000. The DFI node's "rockchip,pmu"
++ * points at &grf, so these offsets are relative to that regmap and must
++ * include the 0x70000 PMUGRF window offset (same as the vendor 6.1 tree).
++ */
++#define RK3528_PMUGRF_OFFSET		0x70000
++#define RK3528_PMUGRF_OS_REG18		(RK3528_PMUGRF_OFFSET + 0x248)
++#define RK3528_PMUGRF_OS_REG19		(RK3528_PMUGRF_OFFSET + 0x24c)
++#define RK3528_READ_DRAMTYPE(n)		(((n) >> 13) & 0x7)
++#define RK3528_READ_DRAMTYPE_V3(n, m)	((((n) >> 13) & 0x7) | ((((m) >> 12) & 0x3) << 3))
++#define RK3528_READ_SYSREG_VERSION(m)	(((m) >> 28) & 0xf)
++#define RK3528_READ_BW_CH0(n)		(((n) >> 2) & 0x3)
+ 
++static int rk3528_dfi_init(struct rockchip_dfi *dfi)
++{
++	struct regmap *regmap_pmu = dfi->regmap_pmu;
++	u32 reg18, reg19;
++
++	if (regmap_read(regmap_pmu, RK3528_PMUGRF_OS_REG18, &reg18))
++		return -EINVAL;
++	if (regmap_read(regmap_pmu, RK3528_PMUGRF_OS_REG19, &reg19))
++		return -EINVAL;
++
++	if (RK3528_READ_SYSREG_VERSION(reg19) >= 0x3)
++		dfi->ddr_type = RK3528_READ_DRAMTYPE_V3(reg18, reg19);
++	else
++		dfi->ddr_type = RK3528_READ_DRAMTYPE(reg18);
++
++	/* CD1000/RK3528: single 16-bit LPDDR4X channel. */
++	dfi->max_channels = 1;
++	dfi->channel_mask = BIT(0);
++	dfi->buswidth[0] = 4 >> RK3528_READ_BW_CH0(reg18);
++	if (dfi->buswidth[0] <= 0 || dfi->buswidth[0] > 4)
++		dfi->buswidth[0] = 4; /* 32-bit total bus as safety default */
++
++	dfi->ddrmon_stride = 0x0; /* single channel */
++	dfi->ddrmon_ctrl_single = true;
++	dfi->count_rate = 2;
++	dfi->num_clks = 0; /* no per-channel ddr_mon clocks on this SoC */
++
++	return 0;
++};
++
+ static int rk3562_dfi_init(struct rockchip_dfi *dfi)
+ {
+ 	dfi->max_channels = 1;
+@@ -1076,6 +1120,7 @@
+ };
+ 
+ static const struct of_device_id rockchip_dfi_id_match[] = {
++	{ .compatible = "rockchip,rk3528-dfi", .data = rk3528_dfi_init },
+ 	{ .compatible = "rockchip,rk3399-dfi", .data = rk3399_dfi_init },
+ 	{ .compatible = "rockchip,rk3562-dfi", .data = rk3562_dfi_init },
+ 	{ .compatible = "rockchip,rk3568-dfi", .data = rk3568_dfi_init },
